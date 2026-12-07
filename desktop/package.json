@@ -1,0 +1,72 @@
+
+{
+  "name": "desktop",
+  "productName": "ON Mobile POS",
+  "version": "1.0.0",
+  "description": "ON Mobile POS - Mobile Phone Repair and Billing System",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "test": "echo \"No tests configured yet\"",
+    "build": "tsc",
+    "dev": "npm run build && electron .",
+    "start": "electron .",
+    "build:installer:win": "npm run build && electron-builder --win nsis --x64"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@electron/rebuild": "^4.2.1",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.11",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0"
+  },
+  "build": {
+    "appId": "com.onmobile.pos",
+    "productName": "ON Mobile POS",
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "extraResources": [
+      {
+        "from": "../frontend/.next/standalone",
+        "to": "frontend",
+        "filter": [
+          "**/*"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "ON-Mobile-POS-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ON Mobile POS",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

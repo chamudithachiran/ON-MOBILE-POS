@@ -1,0 +1,62 @@
+﻿node_modules/
+.next/
+dist/
+build/
+release/
+release-*/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+owner-credentials-backup/
+packaging-backup-before-installer/
+
+# Generated installers and archives
+*.exe
+*.msi
+*.asar
+*.zip
+*.7z
+
+# Logs and test outputs
+*.log
+coverage/
+.turbo/
+
+# Local source backups and temporary build metadata
+*.bak
+*.backup*
+*.before-*
+*.photo-catalog-backup
+*.corrupted-products-backup
+*.current-before-restore
+*.tsbuildinfo
+
+# Frontend temporary backups
+frontend/page-code.txt
+frontend/src/**/*backup*
+frontend/src/**/*.before-*
+frontend/src/**/*.bak
+frontend/src/**/*.backup*
+frontend/installer-debug-output.txt
+
+# Desktop debug output
+desktop/installer-debug-output.txt
+
+# Temporary frontend page copies
+frontend/src/app/page-updated.tsx
+frontend/src/app/page-updated (1).tsx
+
+# Separate NestJS starter project
+backend/
+
+# Temporary portable installer test configurations
+desktop/portable-isolated-test.config.json
+desktop/portable-test.config.json
