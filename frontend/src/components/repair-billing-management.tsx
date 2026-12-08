@@ -348,7 +348,7 @@ export default function RepairBillingManagement({
     event.preventDefault();
 
     const totalAmount = Number(form.totalAmount);
-    const discountAmount = isOwner ? 0 : Number(form.discountAmount);
+    const discountAmount = Number(form.discountAmount);
     const discountedTotal = totalAmount - discountAmount;
     const initialPayment = Number(form.initialPayment);
 
@@ -363,7 +363,8 @@ export default function RepairBillingManagement({
       !Number.isFinite(initialPayment) ||
       initialPayment < 0 ||
       !Number.isFinite(discountAmount) ||
-      ![0, 200, 300, 400, 500].includes(discountAmount) ||
+      discountAmount < 0 ||
+      (!isOwner && ![0, 200, 300, 400, 500].includes(discountAmount)) ||
       discountAmount >= totalAmount
     ) {
       setError("Please enter valid bill and advance amounts.");
@@ -764,40 +765,38 @@ export default function RepairBillingManagement({
                 />
               </label>
 
-              {!isOwner && (
-
+              {isOwner ? (
                 <label>
-
-                  <span style={labelStyle}>Employee Discount (LKR)</span>
-
-                  <select
-
+                  <span style={labelStyle}>Owner Discount (LKR)</span>
+                  <input
                     style={inputStyle}
-
+                    type="number"
+                    min="0"
+                    step="0.01"
                     value={form.discountAmount}
-
                     onChange={(event) =>
-
                       setForm({ ...form, discountAmount: event.target.value })
-
                     }
-
-                  >
-
-                    <option value="0">No Discount (LKR 0)</option>
-
-                    <option value="200">LKR 200</option>
-
-                    <option value="300">LKR 300</option>
-
-                    <option value="400">LKR 400</option>
-
-                    <option value="500">LKR 500</option>
-
-                  </select>
-
+                    placeholder="Enter discount amount"
+                  />
                 </label>
-
+              ) : (
+                <label>
+                  <span style={labelStyle}>Employee Discount (LKR)</span>
+                  <select
+                    style={inputStyle}
+                    value={form.discountAmount}
+                    onChange={(event) =>
+                      setForm({ ...form, discountAmount: event.target.value })
+                    }
+                  >
+                    <option value="0">No Discount (LKR 0)</option>
+                    <option value="200">LKR 200</option>
+                    <option value="300">LKR 300</option>
+                    <option value="400">LKR 400</option>
+                    <option value="500">LKR 500</option>
+                  </select>
+                </label>
               )}
 
               <label>

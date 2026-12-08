@@ -246,9 +246,6 @@ export function createRepairBill(
     throw new Error("Bill total must be greater than zero.");
   }
 
-  if (isOwner && input.discountAmount !== 0) {
-    throw new Error("Owner repair bills cannot have a discount.");
-  }
 
   if (
     !isOwner &&
@@ -257,7 +254,7 @@ export function createRepairBill(
     throw new Error("Please select a valid employee discount.");
   }
 
-  const discountAmount = isOwner ? 0 : input.discountAmount;
+  const discountAmount = input.discountAmount;
 
   if (discountAmount >= input.totalAmount) {
     throw new Error("Discount cannot equal or exceed the bill total.");
