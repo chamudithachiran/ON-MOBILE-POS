@@ -1173,6 +1173,8 @@ export default function RepairBillingManagement({
                 <tr>
                   <th>Bill Number</th>
                   <th>Customer / Device</th>
+                  <th>Date</th>
+                  <th>Discount</th>
                   <th>Repair Status</th>
                   <th>Total Charge</th>
                   <th>Paid</th>
@@ -1199,6 +1201,14 @@ export default function RepairBillingManagement({
                       <div style={{ color: "#8792a2", fontSize: 11 }}>
                         {bill.customerPhone} · {bill.device}
                       </div>
+                    </td>
+
+                    <td style={{ whiteSpace: "nowrap", fontSize: 12 }}>
+                      {formatDate(bill.createdAt)}
+                    </td>
+
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      {formatCurrency(bill.discountAmount)}
                     </td>
 
                     <td>{statusLabels[bill.repairStatus]}</td>
