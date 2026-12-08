@@ -1,4 +1,4 @@
-﻿
+
 export {};
 
 declare global {
@@ -153,6 +153,7 @@ declare global {
   interface RepairBillInput {
     repairId: string;
     totalAmount: number;
+    discountAmount: number;
     initialPayment: number;
     paymentMethod?: PaymentMethod;
   }

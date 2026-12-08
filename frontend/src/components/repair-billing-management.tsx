@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
@@ -389,7 +389,8 @@ export default function RepairBillingManagement({
 
       const result = await api.create({
         repairId: form.repairId,
-        totalAmount: discountedTotal,
+        totalAmount,
+        discountAmount,
         initialPayment,
         paymentMethod: form.paymentMethod,
       });
