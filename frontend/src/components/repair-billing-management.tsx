@@ -90,29 +90,35 @@ function escapeHtml(value: string) {
 }
 
 function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
-  const printWindow = window.open("", "_blank", "width=800,height=700");
+  const printWindow = window.open("", "_blank", "width=420,height=800");
 
   if (!printWindow) {
     alert("Please allow pop-ups to print the repair bill.");
     return;
   }
 
+  const printedAt = new Date().toLocaleString("en-LK", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Asia/Colombo",
+  });
+
+  const logoUrl = new URL("/on-mobile-logo.webp", window.location.href).href;
+
   const paymentsHtml = bill.payments.length
     ? bill.payments
         .map(
           (payment) => `
             <tr>
-              <td>${escapeHtml(formatDate(payment.createdAt))}</td>
               <td>${escapeHtml(paymentLabels[payment.paymentMethod])}</td>
               <td class="amount">${escapeHtml(formatCurrency(payment.amount))}</td>
             </tr>
           `
         )
         .join("")
-    : `<tr><td colspan="3">No payments recorded.</td></tr>`;
+    : `<tr><td colspan="2">No payments recorded.</td></tr>`;
 
   printWindow.document.open();
-
   printWindow.document.write(`
     <!DOCTYPE html>
     <html>
@@ -120,97 +126,156 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
         <title>${escapeHtml(bill.billNumber)}</title>
         <meta charset="UTF-8" />
         <style>
-        .shop-name {
-  font-size: 20px;
-  font-weight: 800;
-  letter-spacing: 2px;
-  margin-bottom: 12px;
-  color: #243248;
-}
           * { box-sizing: border-box; }
+          @page { size: 80mm auto; margin: 3mm; }
+
           body {
+            width: 72mm;
+            max-width: 100%;
+            margin: 0 auto;
+            padding: 3mm 0;
             font-family: Arial, sans-serif;
-            color: #243248;
-            padding: 35px;
-            max-width: 750px;
-            margin: auto;
+            color: #222;
+            font-size: 11px;
+            line-height: 1.45;
           }
-          h1 { font-size: 25px; margin-bottom: 5px; }
-          h2 { font-size: 17px; margin-top: 28px; }
-          .muted { color: #718096; font-size: 12px; }
+
+          .shop-logo {
+            display: block;
+            width: 22mm;
+            max-width: 100%;
+            height: auto;
+            margin: 0 auto 5px;
+            object-fit: contain;
+            transform: translateX(2mm);
+          }
+
           .header {
+            text-align: center;
+            border-bottom: 1px dashed #555;
+            padding-bottom: 10px;
+          }
+
+          .phone {
+            font-size: 13px;
+            font-weight: bold;
+            margin-top: 3px;
+          }
+
+          h1 {
+            font-size: 17px;
+            margin: 9px 0 5px;
+            letter-spacing: 1px;
+          }
+
+          .bill-info {
+            text-align: left;
+            margin-top: 9px;
+          }
+
+          .bill-info div {
             display: flex;
             justify-content: space-between;
-            border-bottom: 2px solid #243248;
-            padding-bottom: 18px;
+            gap: 5px;
           }
-          .details { margin-top: 24px; line-height: 1.8; }
+
+          .muted { color: #666; font-size: 10px; }
+
+          .details {
+            padding: 9px 0;
+            border-bottom: 1px dashed #888;
+            line-height: 1.7;
+            overflow-wrap: anywhere;
+          }
+
+          h2 {
+            font-size: 12px;
+            margin: 12px 0 5px;
+          }
+
           table {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 12px;
-            font-size: 13px;
+            table-layout: auto;
+            font-size: 10px;
           }
+
           th, td {
-            padding: 11px 8px;
-            border-bottom: 1px solid #dce2ea;
+            padding: 5px 2px;
+            border-bottom: 1px dotted #bbb;
             text-align: left;
+            vertical-align: top;
           }
-          th { background: #f4f6f9; }
-          .amount { text-align: right; white-space: nowrap; }
+
+          th { border-bottom: 1px solid #555; }
+
+          .amount {
+            text-align: right;
+            white-space: nowrap;
+          }
+
           .summary {
-            margin-top: 22px;
-            margin-left: auto;
-            width: 280px;
+            margin-top: 10px;
+            padding-top: 5px;
+            border-top: 1px dashed #888;
           }
+
           .summary div {
             display: flex;
             justify-content: space-between;
-            padding: 7px 0;
+            gap: 8px;
+            padding: 3px 0;
           }
+
           .balance {
-            border-top: 2px solid #243248;
+            border-top: 1px solid #333;
+            margin-top: 5px;
+            padding-top: 7px !important;
             font-weight: bold;
-            font-size: 16px;
+            font-size: 13px;
           }
+
           .footer {
-            margin-top: 45px;
+            margin-top: 16px;
+            padding-top: 9px;
+            border-top: 1px dashed #888;
             text-align: center;
-            color: #718096;
-            font-size: 12px;
+            font-size: 11px;
           }
+
           @media print {
-            body { padding: 10px; }
+            body { width: 72mm; padding: 0; }
           }
         </style>
       </head>
       <body>
-       <div class="header">
-  <div>
-    <div class="shop-name">ON MOBILE</div>
-    <h1>REPAIR BILL</h1>
-    <div class="muted">Repair billing statement</div>
-  </div>
-          <div>
-            <strong>${escapeHtml(bill.billNumber)}</strong>
-            <div class="muted">${escapeHtml(formatDate(bill.createdAt))}</div>
+        <div class="header">
+          <img class="shop-logo" src="${escapeHtml(logoUrl)}" alt="ON MOBILE" />
+          <div class="phone">077 253 1368</div>
+          <h1>REPAIR BILL</h1>
+          <div class="muted">Repair Billing Statement</div>
+
+          <div class="bill-info">
+            <div><span>Bill No:</span><strong>${escapeHtml(bill.billNumber)}</strong></div>
+            <div><span>Bill Date:</span><span>${escapeHtml(formatDate(bill.createdAt))}</span></div>
+            <div><span>Printed:</span><span>${escapeHtml(printedAt)}</span></div>
           </div>
         </div>
 
         <div class="details">
-          <strong>Customer:</strong> ${escapeHtml(bill.customerName)}<br />
-          <strong>Phone:</strong> ${escapeHtml(bill.customerPhone)}<br />
-          <strong>Repair ID:</strong> ${escapeHtml(bill.repairId)}<br />
-          <strong>Device:</strong> ${escapeHtml(bill.device)}<br />
-          <strong>Issue:</strong> ${escapeHtml(bill.issue)}<br />
-          <strong>Repair Status:</strong> ${escapeHtml(statusLabels[bill.repairStatus])}
+          <strong>Repair Details</strong><br />
+          Customer: ${escapeHtml(bill.customerName)}<br />
+          Phone: ${escapeHtml(bill.customerPhone)}<br />
+          Repair ID: ${escapeHtml(bill.repairId)}<br />
+          Device: ${escapeHtml(bill.device)}<br />
+          Issue: ${escapeHtml(bill.issue)}<br />
+          Repair Status: ${escapeHtml(statusLabels[bill.repairStatus])}
         </div>
 
         <h2>Payment History</h2>
         <table>
           <thead>
             <tr>
-              <th>Date</th>
               <th>Method</th>
               <th class="amount">Amount</th>
             </tr>
@@ -225,7 +290,11 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
           <div class="balance"><span>Balance Due</span><strong>${escapeHtml(formatCurrency(bill.balanceDue))}</strong></div>
         </div>
 
-        <div class="footer">Thank you for your business.</div>
+        <div class="footer">
+          <strong>Thank You!</strong>
+          <div class="muted">Thank you for your business.</div>
+          <div class="phone">077 253 1368</div>
+        </div>
       </body>
     </html>
   `);
@@ -234,7 +303,6 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
   printWindow.focus();
   printWindow.print();
 }
-
 export default function RepairBillingManagement({
   isOwner,
 }: {
