@@ -1,4 +1,4 @@
-﻿
+
 import { randomUUID } from "node:crypto";
 import { getDatabase } from "./database";
 
@@ -11,6 +11,7 @@ export type PaymentMethod =
 export type RepairBillInput = {
   repairId: string;
   totalAmount: number;
+  discountAmount: number;
   initialPayment: number;
   paymentMethod?: PaymentMethod;
 };
@@ -151,7 +152,7 @@ function mapBill(
     billNumber: row.bill_number,
     repairId: row.repair_id,
     totalAmount: row.total_amount,
-    discountAmount: isOwner ? row.discount_amount : 0,
+    discountAmount: isOwner || row.created_by_user_id === userId ? row.discount_amount : 0,
     paidAmount,
     balanceDue,
     paymentStatus,
@@ -238,20 +239,30 @@ export function createRepairBill(
   isOwner: boolean
 ): RepairBillRecord {
   validateAmount(input.totalAmount, "total amount");
+  validateAmount(input.discountAmount, "discount amount");
   validateAmount(input.initialPayment, "initial payment");
 
   if (input.totalAmount <= 0) {
     throw new Error("Bill total must be greater than zero.");
   }
 
-  const employeeAutoDiscount =
-    !isOwner &&
-    input.initialPayment > 0 &&
-    input.totalAmount > 200
-      ? 200
-      : 0;
+  if (isOwner && input.discountAmount !== 0) {
+    throw new Error("Owner repair bills cannot have a discount.");
+  }
 
-  const discountAmount = employeeAutoDiscount;
+  if (
+    !isOwner &&
+    ![0, 200, 300, 400, 500].includes(input.discountAmount)
+  ) {
+    throw new Error("Please select a valid employee discount.");
+  }
+
+  const discountAmount = isOwner ? 0 : input.discountAmount;
+
+  if (discountAmount >= input.totalAmount) {
+    throw new Error("Discount cannot equal or exceed the bill total.");
+  }
+
   const totalAmount = input.totalAmount - discountAmount;
 
   if (input.initialPayment > totalAmount) {
@@ -382,32 +393,7 @@ export function addRepairBillPayment(
       );
     }
 
-    let currentTotal = bill.total_amount;
-
-    const paymentCount = db.prepare(`
-      SELECT COUNT(*) AS payment_count
-      FROM repair_bill_payments
-      WHERE bill_id = ?
-    `).get(billId) as { payment_count: number };
-
-    if (
-      !isOwner &&
-      paymentCount.payment_count === 0 &&
-      bill.total_amount > 200
-    ) {
-      db.prepare(`
-        UPDATE repair_bills
-        SET
-          discount_amount = discount_amount + 200,
-          total_amount = total_amount - 200,
-          updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(billId);
-
-      currentTotal -= 200;
-    }
-
-    const balance = currentTotal - bill.paid_amount;
+    const balance = bill.total_amount - bill.paid_amount;
 
     if (balance <= 0) {
       throw new Error("This repair bill is already fully paid.");

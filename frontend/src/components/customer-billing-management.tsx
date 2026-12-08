@@ -258,6 +258,7 @@ const [selectedCategory, setSelectedCategory] = useState("All");
   const [selectedProductId, setSelectedProductId] = useState("");
   const [selectedQuantity, setSelectedQuantity] = useState("1");
   const [discountAmount, setDiscountAmount] = useState("0");
+  const [employeeDiscountAmount, setEmployeeDiscountAmount] = useState("0");
   const [initialPayment, setInitialPayment] = useState("0");
   const [paymentMethod, setPaymentMethod] =
     useState<CustomerPaymentMethod>("CASH");
@@ -397,18 +398,11 @@ const filteredProducts = useMemo(() => {
     0
   );
 
-  const discount = isOwner ? Number(discountAmount || 0) : 0;
-const initialPaid = Number(initialPayment || 0);
-
-const employeeAutoDiscount =
-  !isOwner &&
-  initialPaid > 0 &&
-  subtotal - discount > 200
-    ? 200
-    : 0;
-
-const totalAmount =
-  subtotal - discount - employeeAutoDiscount;
+  const discount = isOwner
+    ? Number(discountAmount || 0)
+    : Number(employeeDiscountAmount || 0);
+  const initialPaid = Number(initialPayment || 0);
+  const totalAmount = subtotal - discount;
 
   const filteredBills = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -431,6 +425,7 @@ const totalAmount =
     setSelectedProductId("");
     setSelectedQuantity("1");
     setDiscountAmount("0");
+    setEmployeeDiscountAmount("0");
     setInitialPayment("0");
     setPaymentMethod("CASH");
     setShowCreateForm(false);
@@ -535,6 +530,14 @@ const totalAmount =
     }
 
     if (
+      !isOwner &&
+      ![0, 200, 300, 400, 500].includes(discount)
+    ) {
+      setError("Please select a valid employee discount.");
+      return;
+    }
+
+    if (
       !Number.isFinite(initialPaid) ||
       initialPaid < 0 ||
       initialPaid > totalAmount
@@ -570,7 +573,7 @@ const totalAmount =
           productId: item.productId,
           quantity: item.quantity,
         })),
-        discountAmount: isOwner ? discount : 0,
+        discountAmount: discount,
         initialPayment: initialPaid,
         ...(initialPaid > 0 ? { paymentMethod } : {}),
       });
@@ -1173,6 +1176,25 @@ const totalAmount =
                 </label>
               )}
 
+              {!isOwner && (
+                <label>
+                  <span style={labelStyle}>Employee Discount (LKR)</span>
+                  <select
+                    style={inputStyle}
+                    value={employeeDiscountAmount}
+                    onChange={(event) =>
+                      setEmployeeDiscountAmount(event.target.value)
+                    }
+                  >
+                    <option value="0">No Discount (LKR 0)</option>
+                    <option value="200">LKR 200</option>
+                    <option value="300">LKR 300</option>
+                    <option value="400">LKR 400</option>
+                    <option value="500">LKR 500</option>
+                  </select>
+                </label>
+              )}
+
               <label>
                 <span style={labelStyle}>Initial Payment (LKR)</span>
                 <input
@@ -1229,7 +1251,7 @@ const totalAmount =
                 <strong>{formatCurrency(subtotal)}</strong>
               </div>
 
-              {isOwner && (
+              {discount > 0 && (
                 <div
                   style={{
                     display: "flex",
@@ -1486,7 +1508,7 @@ const totalAmount =
   <th>Bill Number</th>
   <th>Customer</th>
   <th>Date</th>
-  {isOwner && <th>Discount</th>}
+  <th>Discount</th>
   <th>Total</th>
   <th>Paid</th>
   <th>Balance</th>
@@ -1517,11 +1539,9 @@ const totalAmount =
                       {formatDate(bill.createdAt)}
                     </td>
 
-                    {isOwner && (
-  <td style={{ whiteSpace: "nowrap" }}>
+                    <td style={{ whiteSpace: "nowrap" }}>
     {formatCurrency(bill.discountAmount)}
   </td>
-)}
 
                     <td style={{ whiteSpace: "nowrap" }}>
                       {formatCurrency(bill.totalAmount)}

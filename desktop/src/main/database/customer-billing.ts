@@ -1,4 +1,4 @@
-﻿
+
 import { randomUUID } from "node:crypto";
 import { getDatabase } from "./database";
 
@@ -218,7 +218,7 @@ function mapBill(
     customerName: row.customer_name,
     customerPhone: row.customer_phone,
     subtotal: row.subtotal,
-    discountAmount: isOwner ? row.discount_amount : 0,
+    discountAmount: isOwner || row.created_by_user_id === userId ? row.discount_amount : 0,
     totalAmount: row.total_amount,
     paidAmount,
     balanceDue,
@@ -294,8 +294,11 @@ export function createCustomerBill(
   validateAmount(input.discountAmount, "discount amount");
   validateAmount(input.initialPayment, "initial payment");
 
-  if (!isOwner && input.discountAmount !== 0) {
-    throw new Error("Employees are not allowed to apply discounts.");
+  if (
+    !isOwner &&
+    ![0, 200, 300, 400, 500].includes(input.discountAmount)
+  ) {
+    throw new Error("Please select a valid employee discount.");
   }
 
   if (!Array.isArray(input.items) || input.items.length === 0) {
@@ -391,15 +394,7 @@ WHERE id = ?
       throw new Error("Discount cannot exceed the subtotal.");
     }
 
-    const employeeAutoDiscount =
-      !isOwner &&
-      input.initialPayment > 0 &&
-      subtotal - input.discountAmount > 200
-        ? 200
-        : 0;
-
-    const finalDiscountAmount =
-      input.discountAmount + employeeAutoDiscount;
+    const finalDiscountAmount = input.discountAmount;
 
     const totalAmount = subtotal - finalDiscountAmount;
 
@@ -555,32 +550,7 @@ export function addCustomerBillPayment(
       throw new Error("You can only receive payments for your own bills.");
     }
 
-    let currentTotal = bill.total_amount;
-
-    const paymentCount = db.prepare(`
-      SELECT COUNT(*) AS payment_count
-      FROM customer_bill_payments
-      WHERE bill_id = ?
-    `).get(billId) as { payment_count: number };
-
-    if (
-      !isOwner &&
-      paymentCount.payment_count === 0 &&
-      bill.total_amount > 200
-    ) {
-      db.prepare(`
-        UPDATE customer_bills
-        SET
-          discount_amount = discount_amount + 200,
-          total_amount = total_amount - 200,
-          updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(billId);
-
-      currentTotal -= 200;
-    }
-
-    const balance = currentTotal - bill.paid_amount;
+    const balance = bill.total_amount - bill.paid_amount;
 
     if (balance <= 0) {
       throw new Error("This bill has already been fully paid.");

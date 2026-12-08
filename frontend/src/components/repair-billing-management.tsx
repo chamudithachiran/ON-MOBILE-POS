@@ -52,6 +52,7 @@ const paymentStatusLabels: Record<RepairPaymentStatus, string> = {
 const emptyBillForm = {
   repairId: "",
   totalAmount: "",
+  discountAmount: "0",
   initialPayment: "0",
   paymentMethod: "CASH" as PaymentMethod,
 };
@@ -218,7 +219,7 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
         </table>
 
         <div class="summary">
-          ${isOwner && bill.discountAmount > 0 ? `<div><span>Discount</span><strong>${escapeHtml(formatCurrency(bill.discountAmount))}</strong></div>` : ""}
+          ${bill.discountAmount > 0 ? `<div><span>Discount</span><strong>${escapeHtml(formatCurrency(bill.discountAmount))}</strong></div>` : ""}
           <div><span>Total Charge</span><strong>${escapeHtml(formatCurrency(bill.totalAmount))}</strong></div>
           <div><span>Paid Amount</span><strong>${escapeHtml(formatCurrency(bill.paidAmount))}</strong></div>
           <div class="balance"><span>Balance Due</span><strong>${escapeHtml(formatCurrency(bill.balanceDue))}</strong></div>
@@ -347,6 +348,8 @@ export default function RepairBillingManagement({
     event.preventDefault();
 
     const totalAmount = Number(form.totalAmount);
+    const discountAmount = isOwner ? 0 : Number(form.discountAmount);
+    const discountedTotal = totalAmount - discountAmount;
     const initialPayment = Number(form.initialPayment);
 
     if (!form.repairId) {
@@ -358,13 +361,16 @@ export default function RepairBillingManagement({
       !Number.isFinite(totalAmount) ||
       totalAmount <= 0 ||
       !Number.isFinite(initialPayment) ||
-      initialPayment < 0
+      initialPayment < 0 ||
+      !Number.isFinite(discountAmount) ||
+      ![0, 200, 300, 400, 500].includes(discountAmount) ||
+      discountAmount >= totalAmount
     ) {
       setError("Please enter valid bill and advance amounts.");
       return;
     }
 
-    if (initialPayment > totalAmount) {
+    if (initialPayment > discountedTotal) {
       setError("Advance payment cannot exceed the total charge.");
       return;
     }
@@ -383,7 +389,7 @@ export default function RepairBillingManagement({
 
       const result = await api.create({
         repairId: form.repairId,
-        totalAmount,
+        totalAmount: discountedTotal,
         initialPayment,
         paymentMethod: form.paymentMethod,
       });
@@ -757,7 +763,44 @@ export default function RepairBillingManagement({
                 />
               </label>
 
+              {!isOwner && (
+
+                <label>
+
+                  <span style={labelStyle}>Employee Discount (LKR)</span>
+
+                  <select
+
+                    style={inputStyle}
+
+                    value={form.discountAmount}
+
+                    onChange={(event) =>
+
+                      setForm({ ...form, discountAmount: event.target.value })
+
+                    }
+
+                  >
+
+                    <option value="0">No Discount (LKR 0)</option>
+
+                    <option value="200">LKR 200</option>
+
+                    <option value="300">LKR 300</option>
+
+                    <option value="400">LKR 400</option>
+
+                    <option value="500">LKR 500</option>
+
+                  </select>
+
+                </label>
+
+              )}
+
               <label>
+
                 <span style={labelStyle}>Advance Payment (LKR)</span>
                 <input
                   style={inputStyle}
@@ -816,8 +859,7 @@ export default function RepairBillingManagement({
                         {formatCurrency(
                           Math.max(
                             0,
-                            Number(form.totalAmount) -
-                              Number(form.initialPayment)
+                            Number(form.totalAmount) - (isOwner ? 0 : Number(form.discountAmount)) - Number(form.initialPayment)
                           )
                         )}
                       </strong>
@@ -899,7 +941,7 @@ export default function RepairBillingManagement({
               fontSize: 13,
             }}
           >
-            {isOwner && selectedBill.discountAmount > 0 && (
+            {selectedBill.discountAmount > 0 && (
               <div
                 style={{
                   display: "flex",
@@ -1087,7 +1129,7 @@ export default function RepairBillingManagement({
                         {bill.customerName}
                       </div>
                       <div style={{ color: "#8792a2", fontSize: 11 }}>
-                        {bill.customerPhone} Â· {bill.device}
+                        {bill.customerPhone} · {bill.device}
                       </div>
                     </td>
 
@@ -1254,7 +1296,7 @@ export default function RepairBillingManagement({
             <div>
               <h4>Payment History - {selectedBill.billNumber}</h4>
               <p>
-                {selectedBill.customerName} Â· {selectedBill.device}
+                {selectedBill.customerName} · {selectedBill.device}
               </p>
             </div>
 

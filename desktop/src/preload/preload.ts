@@ -1,4 +1,4 @@
-﻿
+
 import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("desktop", {
@@ -159,6 +159,7 @@ contextBridge.exposeInMainWorld("desktop", {
     create: (input: {
       repairId: string;
       totalAmount: number;
+      discountAmount: number;
       initialPayment: number;
       paymentMethod?:
         | "CASH"

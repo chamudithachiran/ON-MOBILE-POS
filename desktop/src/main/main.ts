@@ -1,4 +1,4 @@
-﻿
+
 import {
   app,
   BrowserWindow,
@@ -295,7 +295,11 @@ function isValidRepairBillInput(
     typeof input.initialPayment !== "number" ||
     !Number.isFinite(input.initialPayment) ||
     input.initialPayment < 0 ||
-    input.initialPayment > input.totalAmount
+    typeof input.discountAmount !== "number" ||
+    !Number.isFinite(input.discountAmount) ||
+    input.discountAmount < 0 ||
+    input.discountAmount >= input.totalAmount ||
+    input.initialPayment > input.totalAmount - input.discountAmount
   ) {
     return false;
   }
