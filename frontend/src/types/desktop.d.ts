@@ -392,6 +392,9 @@ dashboard: {
           message: string;
         }>;
 
+        summary: (filters: ProductSummaryFilters) =>
+          Promise<ProductSalesSummary>;
+
         getPhoto: (productId: string) => Promise<string | null>;
       };
 
@@ -427,6 +430,23 @@ customerBills: {
 
     };
   }
+
+    interface ProductSummaryFilters {
+      startDate: string;
+      endDate: string;
+    }
+
+    interface ProductSalesSummary {
+      currentStockCostValue: number;
+      soldProductsCost: number;
+      soldProductsSellingValue: number;
+      grossProfit: number;
+      unavailableCostSalesValue: number;
+      unavailableCostItemCount: number;
+      knownCostItemCount: number;
+      totalSoldItemCount: number;
+      costDataComplete: boolean;
+    }
 
     interface ProductInput {
     name: string;

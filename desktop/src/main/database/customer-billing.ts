@@ -96,6 +96,7 @@ type ProductSaleRow = {
   product_code: string;
   name: string;
   selling_price: number;
+  cost_price: number;
   stock_quantity: number;
 };
 
@@ -354,6 +355,7 @@ export function createCustomerBill(
             product_code,
             name,
             selling_price,
+            cost_price,
             stock_quantity
           FROM products
 WHERE id = ?
@@ -443,9 +445,10 @@ WHERE id = ?
         product_name,
         unit_price,
         quantity,
-        line_total
+        line_total,
+        cost_price_at_sale
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const decrementStock = db.prepare(`
@@ -466,7 +469,8 @@ WHERE id = ?
         item.product.name,
         item.product.selling_price,
         item.quantity,
-        item.lineTotal
+        item.lineTotal,
+        item.product.cost_price
       );
 
       const stockResult = decrementStock.run(
@@ -704,3 +708,136 @@ export function deleteCustomerBill(
   deleteTransaction.immediate();
 }
 
+// Product sales summary for the Owner Products page.
+export type ProductSalesSummary = {
+  currentStockCostValue: number;
+  soldProductsCost: number;
+  soldProductsSellingValue: number;
+  grossProfit: number;
+  unavailableCostSalesValue: number;
+  unavailableCostItemCount: number;
+  knownCostItemCount: number;
+  totalSoldItemCount: number;
+  costDataComplete: boolean;
+};
+
+function isValidSummaryDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+export function getProductSalesSummary(
+  startDate: string,
+  endDate: string
+): ProductSalesSummary {
+  if (
+    !isValidSummaryDate(startDate) ||
+    !isValidSummaryDate(endDate) ||
+    startDate > endDate
+  ) {
+    throw new Error("Invalid summary date range.");
+  }
+
+  const db = getDatabase();
+
+  const stock = db.prepare(`
+    SELECT COALESCE(
+      SUM(cost_price * stock_quantity),
+      0
+    ) AS current_stock_cost_value
+    FROM products
+    WHERE deleted_at IS NULL
+  `).get() as {
+    current_stock_cost_value: number;
+  };
+
+  const sales = db.prepare(`
+    WITH sale_lines AS (
+      SELECT
+        i.quantity,
+        i.cost_price_at_sale,
+        CASE
+          WHEN b.subtotal > 0 THEN
+            i.line_total -
+            (i.line_total * b.discount_amount / b.subtotal)
+          ELSE i.line_total
+        END AS net_line_revenue
+      FROM customer_bills b
+      INNER JOIN customer_bill_items i
+        ON i.bill_id = b.id
+      WHERE b.deleted_at IS NULL
+        AND date(b.created_at, 'localtime') >= ?
+        AND date(b.created_at, 'localtime') <= ?
+    )
+    SELECT
+      COALESCE(SUM(net_line_revenue), 0)
+        AS sold_products_selling_value,
+
+      COALESCE(SUM(
+        CASE
+          WHEN cost_price_at_sale IS NOT NULL
+          THEN quantity * cost_price_at_sale
+          ELSE 0
+        END
+      ), 0) AS sold_products_cost,
+
+      COALESCE(SUM(
+        CASE
+          WHEN cost_price_at_sale IS NOT NULL
+          THEN net_line_revenue -
+               (quantity * cost_price_at_sale)
+          ELSE 0
+        END
+      ), 0) AS gross_profit,
+
+      COALESCE(SUM(
+        CASE
+          WHEN cost_price_at_sale IS NULL
+          THEN net_line_revenue
+          ELSE 0
+        END
+      ), 0) AS unavailable_cost_sales_value,
+
+      COUNT(
+        CASE WHEN cost_price_at_sale IS NULL THEN 1 END
+      ) AS unavailable_cost_item_count,
+
+      COUNT(
+        CASE WHEN cost_price_at_sale IS NOT NULL THEN 1 END
+      ) AS known_cost_item_count,
+
+      COUNT(*) AS total_sold_item_count
+
+    FROM sale_lines
+  `).get(startDate, endDate) as {
+    sold_products_selling_value: number;
+    sold_products_cost: number;
+    gross_profit: number;
+    unavailable_cost_sales_value: number;
+    unavailable_cost_item_count: number;
+    known_cost_item_count: number;
+    total_sold_item_count: number;
+  };
+
+  return {
+    currentStockCostValue: stock.current_stock_cost_value,
+    soldProductsCost: sales.sold_products_cost,
+    soldProductsSellingValue: sales.sold_products_selling_value,
+    grossProfit: sales.gross_profit,
+    unavailableCostSalesValue: sales.unavailable_cost_sales_value,
+    unavailableCostItemCount: sales.unavailable_cost_item_count,
+    knownCostItemCount: sales.known_cost_item_count,
+    totalSoldItemCount: sales.total_sold_item_count,
+    costDataComplete: sales.unavailable_cost_item_count === 0,
+  };
+}

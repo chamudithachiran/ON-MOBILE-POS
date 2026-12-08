@@ -278,6 +278,12 @@ dashboard: {
     uploadPhoto: (productId: string) =>
       ipcRenderer.invoke("products:upload-photo", productId),
 
+    summary: (filters: {
+      startDate: string;
+      endDate: string;
+    }) =>
+      ipcRenderer.invoke("products:summary", filters),
+
     getPhoto: (productId: string) =>
       ipcRenderer.invoke("products:get-photo", productId),
   },

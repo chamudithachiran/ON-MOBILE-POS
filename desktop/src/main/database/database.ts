@@ -1,4 +1,4 @@
-﻿
+
 import Database from "better-sqlite3";
 import { app } from "electron";
 import { mkdirSync } from "node:fs";
@@ -511,6 +511,26 @@ export function initializeDatabase(): Database.Database {
   });
 
   migration13();
+  // Migration 14: Save Product Cost At Sale.
+  const migration14 = database.transaction(() => {
+    const columns = database!
+      .prepare("PRAGMA table_info(customer_bill_items)")
+      .all() as { name: string }[];
+
+    if (!columns.some((column) => column.name === "cost_price_at_sale")) {
+      database!.exec(`
+        ALTER TABLE customer_bill_items
+        ADD COLUMN cost_price_at_sale REAL;
+      `);
+    }
+
+    database!.prepare(`
+      INSERT OR IGNORE INTO schema_migrations (version)
+      VALUES (14)
+    `).run();
+  });
+
+  migration14();
 
 
 

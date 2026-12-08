@@ -54,6 +54,12 @@ const emptyForm: ProductInput = {
 };
 
 
+function getLocalDateString(date: Date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 function formatCurrency(value: number) {
   return `LKR ${Number(value || 0).toLocaleString("en-LK", {
     minimumFractionDigits: 2,
@@ -82,6 +88,15 @@ export default function ProductsManagement({
   const [adjustmentQuantity, setAdjustmentQuantity] = useState("0");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [summaryPreset, setSummaryPreset] = useState<
+    "today" | "7days" | "month" | "custom"
+  >("today");
+  const [customStartDate, setCustomStartDate] = useState(getLocalDateString());
+  const [customEndDate, setCustomEndDate] = useState(getLocalDateString());
+  const [productSummary, setProductSummary] =
+    useState<ProductSalesSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryError, setSummaryError] = useState("");
 
   async function loadProducts() {
     try {
@@ -134,6 +149,83 @@ setProductPhotos(
     void loadProducts();
   }, []);
 
+  const summaryDateRange = useMemo(() => {
+    const today = new Date();
+    const endDate = getLocalDateString(today);
+
+    if (summaryPreset === "today") {
+      return { startDate: endDate, endDate };
+    }
+
+    if (summaryPreset === "7days") {
+      const start = new Date(today);
+      start.setDate(start.getDate() - 6);
+      return { startDate: getLocalDateString(start), endDate };
+    }
+
+    if (summaryPreset === "month") {
+      const start = new Date(today.getFullYear(), today.getMonth(), 1);
+      return { startDate: getLocalDateString(start), endDate };
+    }
+
+    return { startDate: customStartDate, endDate: customEndDate };
+  }, [summaryPreset, customStartDate, customEndDate]);
+
+  useEffect(() => {
+    if (!isOwner) {
+      setProductSummary(null);
+      setSummaryError("");
+      return;
+    }
+
+    const { startDate, endDate } = summaryDateRange;
+
+    if (!startDate || !endDate || startDate > endDate) {
+      setProductSummary(null);
+      setSummaryError("Please select a valid date range.");
+      setSummaryLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadProductSummary() {
+      try {
+        setSummaryLoading(true);
+        setSummaryError("");
+
+        const api = window.desktop?.products;
+        if (!api) {
+          throw new Error("Desktop application is not available.");
+        }
+
+        const result = await api.summary({ startDate, endDate });
+
+        if (!cancelled) {
+          setProductSummary(result);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setProductSummary(null);
+          setSummaryError(
+            err instanceof Error
+              ? err.message
+              : "Could not load product summary."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setSummaryLoading(false);
+        }
+      }
+    }
+
+    void loadProductSummary();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOwner, summaryDateRange]);
   const filteredProducts = useMemo(() => {
     const query = search.trim().toLowerCase();
 
@@ -482,6 +574,227 @@ async function handleUploadPhoto(product: ProductRecord) {
         </div>
       </div>
 
+      {isOwner && (
+        <div className="panel" style={{ marginBottom: 18 }}>
+          <div
+            className="panel-heading"
+            style={{ alignItems: "center", flexWrap: "wrap" }}
+          >
+            <div>
+              <h4>Product Sales & Stock Summary</h4>
+              <p>Stock cost value and product sales performance.</p>
+            </div>
+
+            {summaryLoading && (
+              <span style={{ fontSize: 12, color: "#64748b" }}>
+                Loading summary...
+              </span>
+            )}
+          </div>
+
+          <div
+            style={{
+              display: "flex",
+              gap: 8,
+              flexWrap: "wrap",
+              marginTop: 16,
+            }}
+          >
+            {([
+              ["today", "Today"],
+              ["7days", "Last 7 Days"],
+              ["month", "This Month"],
+              ["custom", "Custom Date"],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setSummaryPreset(value)}
+                style={{
+                  padding: "8px 13px",
+                  borderRadius: 7,
+                  border: "1px solid #dce2ea",
+                  background:
+                    summaryPreset === value ? "#eaf2ff" : "#fff",
+                  color:
+                    summaryPreset === value ? "#2457a7" : "#536174",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {summaryPreset === "custom" && (
+            <div
+              style={{
+                display: "flex",
+                gap: 12,
+                flexWrap: "wrap",
+                marginTop: 14,
+              }}
+            >
+              <label style={{ minWidth: 180 }}>
+                <span style={labelStyle}>Start Date</span>
+                <input
+                  type="date"
+                  style={inputStyle}
+                  value={customStartDate}
+                  max={customEndDate}
+                  onChange={(event) =>
+                    setCustomStartDate(event.target.value)
+                  }
+                />
+              </label>
+
+              <label style={{ minWidth: 180 }}>
+                <span style={labelStyle}>End Date</span>
+                <input
+                  type="date"
+                  style={inputStyle}
+                  value={customEndDate}
+                  min={customStartDate}
+                  onChange={(event) =>
+                    setCustomEndDate(event.target.value)
+                  }
+                />
+              </label>
+            </div>
+          )}
+
+          {summaryError && (
+            <div
+              role="alert"
+              style={{
+                marginTop: 14,
+                padding: 11,
+                borderRadius: 7,
+                background: "#fff1f1",
+                color: "#b42318",
+                fontSize: 12,
+              }}
+            >
+              {summaryError}
+            </div>
+          )}
+
+          {productSummary && (
+            <>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+                  gap: 12,
+                  marginTop: 18,
+                }}
+              >
+                {[
+                  {
+                    label: "Current Stock Cost Value",
+                    value: formatCurrency(
+                      productSummary.currentStockCostValue
+                    ),
+                    description: "Cost value of current active stock",
+                  },
+                  {
+                    label: "Sold Products Cost",
+                    value: formatCurrency(productSummary.soldProductsCost),
+                    description: "Cost of sold products with saved cost data",
+                  },
+                  {
+                    label: "Sold Products Selling Value",
+                    value: formatCurrency(
+                      productSummary.soldProductsSellingValue
+                    ),
+                    description: "After allocated bill discounts",
+                  },
+                  {
+                    label: "Gross Profit",
+                    value:
+                      productSummary.totalSoldItemCount > 0 &&
+                      productSummary.knownCostItemCount === 0
+                        ? "Not available"
+                        : formatCurrency(productSummary.grossProfit),
+                    description: "Based on sales with saved cost data",
+                  },
+                  {
+                    label: "Sales Without Cost Data",
+                    value: formatCurrency(
+                      productSummary.unavailableCostSalesValue
+                    ),
+                    description:
+                      `${productSummary.unavailableCostItemCount} item(s) without saved cost`,
+                  },
+                ].map((card) => (
+                  <div
+                    key={card.label}
+                    style={{
+                      padding: 15,
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 9,
+                      background: "#fff",
+                      minWidth: 0,
+                    }}
+                  >
+                    <div
+                      style={{
+                        color: "#64748b",
+                        fontSize: 12,
+                        fontWeight: 600,
+                        marginBottom: 9,
+                      }}
+                    >
+                      {card.label}
+                    </div>
+                    <div
+                      style={{
+                        color: "#172b4d",
+                        fontSize: 19,
+                        fontWeight: 750,
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      {card.value}
+                    </div>
+                    <div
+                      style={{
+                        color: "#8792a2",
+                        fontSize: 11,
+                        marginTop: 7,
+                      }}
+                    >
+                      {card.description}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {!productSummary.costDataComplete && (
+                <div
+                  role="status"
+                  style={{
+                    marginTop: 14,
+                    padding: 12,
+                    borderRadius: 8,
+                    background: "#fff7e6",
+                    color: "#8a5700",
+                    fontSize: 12,
+                    lineHeight: 1.6,
+                  }}
+                >
+                  Some sales in this date range have no saved cost data.
+                  Gross Profit includes only sales with saved cost data.
+                  Historical sales without cost data are excluded from
+                  the profit calculation.
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
       {message && (
         <div
           role="status"

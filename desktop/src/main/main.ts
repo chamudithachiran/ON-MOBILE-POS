@@ -73,6 +73,7 @@ import {
   listCustomerBills,
   addCustomerBillPayment,
   deleteCustomerBill,
+  getProductSalesSummary,
   type CustomerBillInput,
 } from "./database/customer-billing";
 const existingUserDataPath = join(app.getPath("appData"), "desktop");
@@ -1209,6 +1210,29 @@ function registerAuthHandlers() {
   );
 
   // PRODUCTS / INVENTORY
+
+  ipcMain.handle(
+    "products:summary",
+    (event, filters: unknown) => {
+      assertOwner(event);
+
+      if (
+        !filters ||
+        typeof filters !== "object" ||
+        !("startDate" in filters) ||
+        !("endDate" in filters) ||
+        typeof filters.startDate !== "string" ||
+        typeof filters.endDate !== "string"
+      ) {
+        throw new Error("Invalid product summary date range.");
+      }
+
+      return getProductSalesSummary(
+        filters.startDate,
+        filters.endDate
+      );
+    }
+  );
 
   ipcMain.handle("products:list", (event, search: unknown) => {
     assertAuthenticated(event);
