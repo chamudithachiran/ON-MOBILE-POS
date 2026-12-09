@@ -79,6 +79,7 @@ export default function ProductsManagement({
   const [form, setForm] = useState<ProductInput>(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("ALL");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -109,7 +110,7 @@ export default function ProductsManagement({
         throw new Error("Desktop application is not available.");
       }
 
-     const records = await api.list(search.trim());
+     const records = await api.list();
 
 setProducts(
   records.map((product) => ({
@@ -226,19 +227,62 @@ setProductPhotos(
       cancelled = true;
     };
   }, [isOwner, summaryDateRange]);
+  const categoryOptions = useMemo(() => {
+    const categories = new Map<string, string>();
+    let hasUncategorized = false;
+
+    for (const product of products) {
+      const category = product.category?.trim();
+
+      if (!category) {
+        hasUncategorized = true;
+        continue;
+      }
+
+      const key = category.toLowerCase();
+      if (!categories.has(key)) {
+        categories.set(key, category);
+      }
+    }
+
+    const options = Array.from(categories, ([value, label]) => ({
+      value,
+      label,
+    })).sort((a, b) => a.label.localeCompare(b.label));
+
+    if (hasUncategorized) {
+      options.push({
+        value: "__UNCATEGORIZED__",
+        label: "Uncategorized",
+      });
+    }
+
+    return options;
+  }, [products]);
+
   const filteredProducts = useMemo(() => {
     const query = search.trim().toLowerCase();
 
-    if (!query) return products;
+    return products.filter((product) => {
+      const category = product.category?.trim().toLowerCase() || "";
 
-    return products.filter((product) =>
-      [
-        product.productCode,
-        product.name,
-        product.description,
-      ].some((value) => value.toLowerCase().includes(query))
-    );
-  }, [products, search]);
+      const matchesCategory =
+        selectedCategory === "ALL" ||
+        (selectedCategory === "__UNCATEGORIZED__"
+          ? !category
+          : category === selectedCategory);
+
+      const matchesSearch =
+        !query ||
+        [
+          product.productCode,
+          product.name,
+          product.description,
+        ].some((value) => value.toLowerCase().includes(query));
+
+      return matchesCategory && matchesSearch;
+    });
+  }, [products, search, selectedCategory]);
 
   function openNewForm() {
     if (!isOwner) return;
@@ -535,6 +579,40 @@ async function handleUploadPhoto(product: ProductRecord) {
               Add Product
             </button>
           )}
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            gap: 10,
+            marginTop: 18,
+            alignItems: "center",
+            flexWrap: "wrap",
+          }}
+        >
+          <label style={{ fontSize: 13, fontWeight: 600, color: "#536174" }}>
+            Category
+          </label>
+          <select
+            value={selectedCategory}
+            onChange={(event) => setSelectedCategory(event.target.value)}
+            style={{
+              minWidth: 200,
+              padding: "10px 12px",
+              border: "1px solid #dce2ea",
+              borderRadius: 8,
+              background: "#fff",
+              color: "#334155",
+              fontSize: 13,
+            }}
+          >
+            <option value="ALL">All Items</option>
+            {categoryOptions.map((category) => (
+              <option key={category.value} value={category.value}>
+                {category.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div
@@ -1104,7 +1182,7 @@ async function handleUploadPhoto(product: ProductRecord) {
           style={{ alignItems: "center", marginBottom: 15 }}
         >
           <div>
-            <h4>All Products</h4>
+            <h4>{selectedCategory === "ALL" ? "All Items" : (categoryOptions.find((category) => category.value === selectedCategory)?.label ?? "Products")}</h4>
             <p>{filteredProducts.length} products found</p>
           </div>
 
@@ -1122,9 +1200,11 @@ async function handleUploadPhoto(product: ProductRecord) {
           <div style={{ padding: 35, textAlign: "center", color: "#718096" }}>
             <Package size={30} style={{ margin: "0 auto 10px" }} />
             <p style={{ margin: 0, fontSize: 13 }}>
-              {search
-                ? "No matching products found."
-                : "No products yet. Add your first product."}
+              {selectedCategory !== "ALL"
+                ? "No products found in this category."
+                : search
+                  ? "No matching products found."
+                  : "No products yet. Add your first product."}
             </p>
           </div>
         ) : (
