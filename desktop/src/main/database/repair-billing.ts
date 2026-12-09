@@ -193,8 +193,7 @@ function getBillRow(billId: string): BillRow | undefined {
     .get(billId) as BillRow | undefined;
 }
 
-// Owner can view all active repair bills.
-// Employee can view only active bills created by themselves.
+// Owner and Employee can view all active repair bills.
 export function listRepairBills(
   userId: string,
   isOwner: boolean
@@ -218,17 +217,11 @@ export function listRepairBills(
     FROM repair_bills b
     INNER JOIN repairs r ON r.id = b.repair_id
     WHERE b.deleted_at IS NULL
-    ${isOwner ? "" : "AND b.created_by_user_id = ?"}
     ORDER BY b.created_at DESC
   `;
 
   const statement = getDatabase().prepare(query);
-
-  const rows = (
-    isOwner
-      ? statement.all()
-      : statement.all(userId)
-  ) as BillRow[];
+  const rows = statement.all() as BillRow[];
 
   return rows.map((row) => mapBill(row, userId, isOwner));
 }
@@ -352,8 +345,7 @@ export function createRepairBill(
   return mapBill(row, userId, isOwner);
 }
 
-// Employee can receive payments only for their own bills.
-// Owner can receive payments for any active bill.
+// Owner and Employee can receive payments for any active repair bill.
 export function addRepairBillPayment(
   billId: string,
   amount: number,
@@ -384,11 +376,7 @@ export function addRepairBillPayment(
       throw new Error("Cannot add payment to a deleted repair bill.");
     }
 
-    if (!isOwner && bill.created_by_user_id !== userId) {
-      throw new Error(
-        "You can only receive payments for your own bills."
-      );
-    }
+
 
     const balance = bill.total_amount - bill.paid_amount;
 
