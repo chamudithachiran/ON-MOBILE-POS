@@ -64,6 +64,13 @@ function formatCurrency(value: number) {
   })}`;
 }
 
+function getLocalDateString(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
 function formatDate(value: string) {
   const date = new Date(value);
 
@@ -328,6 +335,15 @@ export default function RepairBillingManagement({
 
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [summaryPreset, setSummaryPreset] = useState<
+    "TODAY" | "LAST_7_DAYS" | "THIS_MONTH" | "CUSTOM"
+  >("TODAY");
+  const [summaryStartDate, setSummaryStartDate] = useState(getLocalDateString());
+  const [summaryEndDate, setSummaryEndDate] = useState(getLocalDateString());
+  const [repairSummary, setRepairSummary] =
+    useState<RepairBillSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryError, setSummaryError] = useState("");
 
   async function loadData() {
     try {
@@ -366,6 +382,69 @@ export default function RepairBillingManagement({
     void loadData();
   }, []);
 
+  async function loadRepairSummary(startDate: string, endDate: string) {
+    if (!isOwner) return;
+
+    try {
+      setSummaryLoading(true);
+      setSummaryError("");
+
+      const api = window.desktop;
+
+      if (!api?.repairBills?.summary) {
+        throw new Error("Repair Billing summary is not available.");
+      }
+
+      const result = await api.repairBills.summary(startDate, endDate);
+
+      if (!result.success || !result.summary) {
+        throw new Error(result.message || "Could not load repair summary.");
+      }
+
+      setRepairSummary(result.summary);
+    } catch (err) {
+      setSummaryError(
+        err instanceof Error ? err.message : "Could not load repair summary."
+      );
+      setRepairSummary(null);
+    } finally {
+      setSummaryLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!isOwner) return;
+
+    void loadRepairSummary(summaryStartDate, summaryEndDate);
+  }, [isOwner, summaryStartDate, summaryEndDate]);
+
+  function changeSummaryPreset(
+    preset: "TODAY" | "LAST_7_DAYS" | "THIS_MONTH" | "CUSTOM"
+  ) {
+    setSummaryPreset(preset);
+
+    if (preset === "CUSTOM") return;
+
+    const today = new Date();
+    const endDate = getLocalDateString(today);
+    let startDate = endDate;
+
+    if (preset === "LAST_7_DAYS") {
+      const firstDay = new Date(
+        today.getFullYear(),
+        today.getMonth(),
+        today.getDate() - 6
+      );
+      startDate = getLocalDateString(firstDay);
+    } else if (preset === "THIS_MONTH") {
+      startDate = getLocalDateString(
+        new Date(today.getFullYear(), today.getMonth(), 1)
+      );
+    }
+
+    setSummaryStartDate(startDate);
+    setSummaryEndDate(endDate);
+  }
   const billedRepairIds = useMemo(
     () => new Set(bills.map((bill) => bill.repairId)),
     [bills]
@@ -622,6 +701,130 @@ export default function RepairBillingManagement({
 
   return (
     <div className="dashboard-content">
+      {isOwner && (
+        <div className="panel" style={{ marginBottom: 18 }}>
+          <div className="panel-heading">
+            <div>
+              <h4>Repair Billing Sales Summary</h4>
+              <p>Owner-only repair billing performance overview.</p>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
+            {([
+              ["TODAY", "Today"],
+              ["LAST_7_DAYS", "Last 7 Days"],
+              ["THIS_MONTH", "This Month"],
+              ["CUSTOM", "Custom Date"],
+            ] as const).map(([preset, label]) => (
+              <button
+                key={preset}
+                type="button"
+                className={summaryPreset === preset ? "primary-button" : "secondary-button"}
+                onClick={() => changeSummaryPreset(preset)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {summaryPreset === "CUSTOM" && (
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 14 }}>
+              <div style={{ flex: 1, minWidth: 160 }}>
+                <label style={labelStyle}>Start Date</label>
+                <input
+                  type="date"
+                  value={summaryStartDate}
+                  max={summaryEndDate}
+                  style={inputStyle}
+                  onChange={(event) => setSummaryStartDate(event.target.value)}
+                />
+              </div>
+              <div style={{ flex: 1, minWidth: 160 }}>
+                <label style={labelStyle}>End Date</label>
+                <input
+                  type="date"
+                  value={summaryEndDate}
+                  min={summaryStartDate}
+                  max={getLocalDateString()}
+                  style={inputStyle}
+                  onChange={(event) => setSummaryEndDate(event.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          <p style={{ marginTop: 12, fontSize: 12, color: "#64748b" }}>
+            Period: {summaryStartDate} to {summaryEndDate}
+          </p>
+
+          {summaryLoading ? (
+            <p style={{ marginTop: 18, color: "#64748b", fontSize: 13 }}>
+              Loading repair summary...
+            </p>
+          ) : summaryError ? (
+            <p style={{ marginTop: 18, color: "#dc2626", fontSize: 13 }}>
+              {summaryError}
+            </p>
+          ) : repairSummary ? (
+            <>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+                  gap: 12,
+                  marginTop: 18,
+                }}
+              >
+                {[
+                  {
+                    label: "Repair Sales",
+                    value: formatCurrency(repairSummary.totalSales),
+                    color: "#2563eb",
+                  },
+                  {
+                    label: "Collected Amount",
+                    value: formatCurrency(repairSummary.collectedAmount),
+                    color: "#059669",
+                  },
+                  {
+                    label: "Outstanding Balance",
+                    value: formatCurrency(repairSummary.outstandingBalance),
+                    color: "#d97706",
+                  },
+                  {
+                    label: "Total Repair Bills",
+                    value: repairSummary.totalBills.toLocaleString("en-LK"),
+                    color: "#475569",
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    style={{
+                      border: "1px solid #e2e8f0",
+                      borderRadius: 9,
+                      padding: 16,
+                      background: "#fff",
+                    }}
+                  >
+                    <p style={{ fontSize: 12, color: "#64748b", marginBottom: 8 }}>
+                      {item.label}
+                    </p>
+                    <p style={{ fontSize: 20, fontWeight: 700, color: item.color }}>
+                      {item.value}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <p style={{ marginTop: 14, fontSize: 11, lineHeight: 1.7, color: "#64748b" }}>
+                Repair Sales, Outstanding Balance and Total Repair Bills are based on bill creation dates.
+                Collected Amount is based on payment received dates, including payments for older bills.
+              </p>
+            </>
+          ) : null}
+        </div>
+      )}
       <div className="panel" style={{ marginBottom: 18 }}>
         <div
           className="panel-heading"

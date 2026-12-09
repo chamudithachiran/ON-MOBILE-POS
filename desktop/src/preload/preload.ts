@@ -185,6 +185,10 @@ contextBridge.exposeInMainWorld("desktop", {
         paymentMethod
       ),
 
+    // OWNER-ONLY SUMMARY (IPC authorization is enforced in main.ts)
+    summary: (startDate: string, endDate: string) =>
+      ipcRenderer.invoke("repair-bills:summary", startDate, endDate),
+
     // OWNER-ONLY DELETE (IPC authorization is enforced in main.ts)
     delete: (billId: string) =>
       ipcRenderer.invoke("repair-bills:delete", billId),

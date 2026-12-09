@@ -490,3 +490,92 @@ export function deleteRepairBill(
 
 
 
+
+// Owner-only Repair Billing sales summary.
+export type RepairBillSummary = {
+  totalBills: number;
+  totalSales: number;
+  collectedAmount: number;
+  outstandingBalance: number;
+};
+
+function isValidRepairSummaryDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+export function getRepairBillSummary(
+  startDate: string,
+  endDate: string
+): RepairBillSummary {
+  if (
+    !isValidRepairSummaryDate(startDate) ||
+    !isValidRepairSummaryDate(endDate) ||
+    startDate > endDate
+  ) {
+    throw new Error("Invalid summary date range.");
+  }
+
+  const db = getDatabase();
+
+  const bills = db.prepare(`
+    SELECT
+      COUNT(*) AS total_bills,
+      COALESCE(SUM(b.total_amount), 0) AS total_sales,
+      COALESCE(
+        SUM(
+          CASE
+            WHEN b.total_amount - COALESCE(paid.paid_amount, 0) > 0
+            THEN b.total_amount - COALESCE(paid.paid_amount, 0)
+            ELSE 0
+          END
+        ),
+        0
+      ) AS outstanding_balance
+    FROM repair_bills b
+    LEFT JOIN (
+      SELECT
+        bill_id,
+        SUM(amount) AS paid_amount
+      FROM repair_bill_payments
+      GROUP BY bill_id
+    ) paid ON paid.bill_id = b.id
+    WHERE b.deleted_at IS NULL
+      AND date(b.created_at, 'localtime') >= ?
+      AND date(b.created_at, 'localtime') <= ?
+  `).get(startDate, endDate) as {
+    total_bills: number;
+    total_sales: number;
+    outstanding_balance: number;
+  };
+
+  const payments = db.prepare(`
+    SELECT
+      COALESCE(SUM(p.amount), 0) AS collected_amount
+    FROM repair_bill_payments p
+    INNER JOIN repair_bills b
+      ON b.id = p.bill_id
+    WHERE b.deleted_at IS NULL
+      AND date(p.created_at, 'localtime') >= ?
+      AND date(p.created_at, 'localtime') <= ?
+  `).get(startDate, endDate) as {
+    collected_amount: number;
+  };
+
+  return {
+    totalBills: bills.total_bills,
+    totalSales: bills.total_sales,
+    collectedAmount: payments.collected_amount,
+    outstandingBalance: bills.outstanding_balance,
+  };
+}

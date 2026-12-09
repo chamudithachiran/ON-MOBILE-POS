@@ -64,8 +64,10 @@ import {
   listRepairBills,
   addRepairBillPayment,
   deleteRepairBill,
+  getRepairBillSummary,
   type RepairBillInput,
   type PaymentMethod,
+  type RepairBillSummary,
 } from "./database/repair-billing";
 
 import {
@@ -881,6 +883,45 @@ function registerAuthHandlers() {
       };
     }
   });
+  // REPAIR BILLING SUMMARY - OWNER ONLY
+
+  ipcMain.handle(
+    "repair-bills:summary",
+    (event, startDate: unknown, endDate: unknown) => {
+      assertOwner(event);
+
+      if (
+        typeof startDate !== "string" ||
+        typeof endDate !== "string" ||
+        startDate.length > 10 ||
+        endDate.length > 10
+      ) {
+        return {
+          success: false,
+          message: "Please select a valid summary date range.",
+        };
+      }
+
+      try {
+        const summary = getRepairBillSummary(startDate, endDate);
+
+        return {
+          success: true,
+          summary,
+        };
+      } catch (error) {
+        console.error("Repair bill summary error:", error);
+
+        return {
+          success: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not load repair billing summary.",
+        };
+      }
+    }
+  );
 
   ipcMain.handle(
     "repair-bills:create",

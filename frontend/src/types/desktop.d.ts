@@ -158,6 +158,12 @@ declare global {
     paymentMethod?: PaymentMethod;
   }
 
+  interface RepairBillSummary {
+    totalBills: number;
+    totalSales: number;
+    collectedAmount: number;
+    outstandingBalance: number;
+  }
   interface Window {
     desktop?: {
       isElectron: boolean;
@@ -338,6 +344,15 @@ dashboard: {
           success: boolean;
           message?: string;
           bills: RepairBillRecord[];
+        }>;
+
+        summary: (
+          startDate: string,
+          endDate: string
+        ) => Promise<{
+          success: boolean;
+          message?: string;
+          summary?: RepairBillSummary;
         }>;
 
         create: (input: RepairBillInput) => Promise<{
