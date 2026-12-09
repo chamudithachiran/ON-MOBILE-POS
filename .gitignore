@@ -60,3 +60,7 @@ backend/
 # Temporary portable installer test configurations
 desktop/portable-isolated-test.config.json
 desktop/portable-test.config.json
+
+# Local project backups - never push to GitHub
+/BACKUP-PRODUCT-SUMMARY-20261208-222831/
+/BACKUP-REPAIR-SALES-SUMMARY-20261209-121950/
