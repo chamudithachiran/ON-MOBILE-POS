@@ -1,0 +1,1026 @@
+
+"use client";
+
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import {
+  Plus,
+  Search,
+  Pencil,
+  X,
+  RefreshCw,
+  Package,
+  Boxes,
+  ArrowUpDown,
+  Trash2,
+} from "lucide-react";
+
+
+type ProductRecord = {
+  id: string;
+  productCode: string;
+  name: string;
+  description: string;
+  costPrice: number;
+  sellingPrice: number;
+  stockQuantity: number;
+  category: string | null;
+  brand: string | null;
+  model: string | null;
+  photoPath: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type ProductInput = {
+  name: string;
+  description: string;
+  costPrice: number;
+  sellingPrice: number;
+  stockQuantity: number;
+  category: string;
+  brand: string;
+  model: string;
+};
+
+const emptyForm: ProductInput = {
+  name: "",
+  description: "",
+  costPrice: 0,
+  sellingPrice: 0,
+  stockQuantity: 0,
+  category: "",
+  brand: "",
+  model: "",
+};
+
+
+function formatCurrency(value: number) {
+  return `LKR ${Number(value || 0).toLocaleString("en-LK", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export default function ProductsManagement({
+  isOwner,
+}: {
+  isOwner: boolean;
+}) {
+  const [productPhotos, setProductPhotos] = useState<
+  Record<string, string>
+>({});
+  const [products, setProducts] = useState<ProductRecord[]>([]);
+  const [form, setForm] = useState<ProductInput>(emptyForm);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const [adjustingProduct, setAdjustingProduct] =
+    useState<ProductRecord | null>(null);
+  const [adjustmentQuantity, setAdjustmentQuantity] = useState("0");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  async function loadProducts() {
+    try {
+      setLoading(true);
+      setError("");
+
+      const api = window.desktop?.products;
+
+      if (!api) {
+        throw new Error("Desktop application is not available.");
+      }
+
+     const records = await api.list(search.trim());
+
+setProducts(
+  records.map((product) => ({
+    ...product,
+    costPrice: product.costPrice ?? 0,
+  }))
+);
+
+const photoEntries = await Promise.all(
+  records.map(async (product) => {
+    try {
+      const photo = await api.getPhoto(product.id);
+      return [product.id, photo] as const;
+    } catch {
+      return [product.id, null] as const;
+    }
+  })
+);
+
+setProductPhotos(
+  Object.fromEntries(
+    photoEntries.filter(
+      (entry): entry is readonly [string, string] => entry[1] !== null
+    )
+  )
+);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not load products."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadProducts();
+  }, []);
+
+  const filteredProducts = useMemo(() => {
+    const query = search.trim().toLowerCase();
+
+    if (!query) return products;
+
+    return products.filter((product) =>
+      [
+        product.productCode,
+        product.name,
+        product.description,
+      ].some((value) => value.toLowerCase().includes(query))
+    );
+  }, [products, search]);
+
+  function openNewForm() {
+    if (!isOwner) return;
+
+    setForm(emptyForm);
+    setEditingId(null);
+    setMessage("");
+    setError("");
+    setShowForm(true);
+  }
+
+  function openEditForm(product: ProductRecord) {
+    if (!isOwner) return;
+
+    setForm({
+      category: product.category ?? "",
+brand: product.brand ?? "",
+model: product.model ?? "",
+      name: product.name,
+      description: product.description,
+      costPrice: product.costPrice,
+      sellingPrice: product.sellingPrice,
+      stockQuantity: product.stockQuantity,
+    });
+
+    setEditingId(product.id);
+    setMessage("");
+    setError("");
+    setShowForm(true);
+  }
+
+  function closeForm() {
+    setShowForm(false);
+    setEditingId(null);
+    setForm(emptyForm);
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!isOwner) {
+      setError("Only the Owner can add or edit products.");
+      return;
+    }
+
+    if (!form.name.trim()) {
+      setError("Please enter a product name.");
+      return;
+    }
+
+    if (
+      !Number.isFinite(form.costPrice) ||
+      !Number.isFinite(form.sellingPrice) ||
+      !Number.isFinite(form.stockQuantity) ||
+      form.costPrice < 0 ||
+      form.sellingPrice < 0 ||
+      form.stockQuantity < 0 ||
+      !Number.isInteger(form.stockQuantity)
+    ) {
+      setError("Please enter valid prices and a whole-number stock quantity.");
+      return;
+    }
+
+    if (form.sellingPrice < form.costPrice) {
+      setError("Selling price should not be lower than cost price.");
+      return;
+    }
+
+    const api = window.desktop?.products;
+
+    if (!api) {
+      setError("Desktop application is not available.");
+      return;
+    }
+
+    try {
+      setSaving(true);
+      setError("");
+      setMessage("");
+
+      const result = editingId
+        ? await api.update(editingId, form)
+        : await api.create(form);
+
+      if (!result.success) {
+        setError(result.message || "Could not save product.");
+        return;
+      }
+
+      closeForm();
+
+      setMessage(
+        editingId
+          ? "Product updated successfully."
+          : "New product added successfully."
+      );
+
+      await loadProducts();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not save product."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function openStockAdjustment(product: ProductRecord) {
+    if (!isOwner) return;
+
+    setAdjustingProduct(product);
+    setAdjustmentQuantity(String(product.stockQuantity));
+    setError("");
+    setMessage("");
+  }
+
+  async function handleStockAdjustment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!isOwner || !adjustingProduct) {
+      setError("Only the Owner can adjust stock.");
+      return;
+    }
+
+    const quantity = Number(adjustmentQuantity);
+
+    if (
+      !Number.isInteger(quantity) ||
+      !Number.isFinite(quantity) ||
+      quantity < 0
+    ) {
+      setError("Please enter a valid whole-number stock quantity.");
+      return;
+    }
+
+    const api = window.desktop?.products;
+
+    if (!api) {
+      setError("Desktop application is not available.");
+      return;
+    }
+
+    try {
+      setSaving(true);
+      setError("");
+      setMessage("");
+
+      const result = await api.updateStock(adjustingProduct.id, quantity);
+
+      if (!result.success) {
+        setError(result.message || "Could not update stock.");
+        return;
+      }
+
+      setAdjustingProduct(null);
+      setMessage("Stock quantity updated successfully.");
+
+      await loadProducts();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not update stock."
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+    async function handleDeleteProduct(product: ProductRecord) {
+  if (!isOwner) {
+    setError("Only the Owner can delete products.");
+    return;
+  }
+
+  const confirmed = window.confirm(
+    `Delete product ${product.name} (${product.productCode})?\n\n` +
+      "This product will be hidden from normal product lists. " +
+      "Existing customer bills and payment history will be preserved. " +
+      "Stock will not be changed."
+  );
+
+  if (!confirmed) return;
+
+  const api = window.desktop?.products;
+
+  if (!api) {
+    setError("Desktop application is not available.");
+    return;
+  }
+
+  try {
+    setDeletingId(product.id);
+    setError("");
+    setMessage("");
+
+    const result = await api.delete(product.id);
+
+    if (!result.success) {
+      setError(result.message || "Could not delete product.");
+      return;
+    }
+
+    setMessage("Product deleted successfully.");
+
+    await loadProducts();
+  } catch (err) {
+    setError(
+      err instanceof Error ? err.message : "Could not delete product."
+    );
+  } finally {
+    setDeletingId(null);
+  }
+}
+const [uploadingPhotoId, setUploadingPhotoId] = useState<string | null>(null);
+
+async function handleUploadPhoto(product: ProductRecord) {
+  if (!isOwner) return;
+
+  const api = window.desktop?.products;
+
+  if (!api) {
+    setError("Desktop application is not available.");
+    return;
+  }
+
+  try {
+    setUploadingPhotoId(product.id);
+    setError("");
+    setMessage("");
+
+    const result = await api.uploadPhoto(product.id);
+
+    if (!result.success) {
+      setError(result.message || "Could not upload product photo.");
+      return;
+    }
+
+    const photo = await api.getPhoto(product.id);
+
+    setProductPhotos((previous) => {
+      const updated = { ...previous };
+
+      if (photo) {
+        updated[product.id] = photo;
+      } else {
+        delete updated[product.id];
+      }
+
+      return updated;
+    });
+
+    setMessage("Product photo uploaded successfully.");
+  } catch (err) {
+    setError(
+      err instanceof Error ? err.message : "Could not upload product photo."
+    );
+  } finally {
+    setUploadingPhotoId(null);
+  }
+}
+  const inputStyle = {
+    width: "100%",
+    minHeight: 40,
+    padding: "9px 11px",
+    border: "1px solid #dce2ea",
+    borderRadius: 7,
+    outline: "none",
+    background: "#fff",
+    color: "#243248",
+    fontSize: 13,
+  } as const;
+
+  const labelStyle = {
+    display: "block",
+    marginBottom: 6,
+    color: "#536174",
+    fontSize: 12,
+    fontWeight: 650,
+  } as const;
+
+  return (
+    <div className="dashboard-content">
+      <div className="panel" style={{ marginBottom: 18 }}>
+        <div
+          className="panel-heading"
+          style={{ alignItems: "center", flexWrap: "wrap" }}
+        >
+          <div>
+            <h4>Products / Items</h4>
+            <p>Manage products, selling prices and available stock.</p>
+          </div>
+
+          {isOwner && (
+            <button className="primary-button" onClick={openNewForm}>
+              <Plus size={15} />
+              Add Product
+            </button>
+          )}
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            gap: 10,
+            marginTop: 18,
+            flexWrap: "wrap",
+          }}
+        >
+          <div
+            className="search-box"
+            style={{ flex: 1, minWidth: 200 }}
+          >
+            <Search size={16} />
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  void loadProducts();
+                }
+              }}
+              placeholder="Search product name or product code..."
+            />
+          </div>
+
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => void loadProducts()}
+            disabled={loading}
+          >
+            <RefreshCw size={14} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {message && (
+        <div
+          role="status"
+          style={{
+            padding: 12,
+            marginBottom: 14,
+            borderRadius: 8,
+            background: "#ecfdf3",
+            color: "#167044",
+            fontSize: 13,
+          }}
+        >
+          {message}
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          style={{
+            padding: 12,
+            marginBottom: 14,
+            borderRadius: 8,
+            background: "#fff1f1",
+            color: "#b42318",
+            fontSize: 13,
+          }}
+        >
+          {error}
+        </div>
+      )}
+
+      {showForm && isOwner && (
+        <div className="panel" style={{ marginBottom: 18 }}>
+          <div
+            className="panel-heading"
+            style={{ alignItems: "center", marginBottom: 18 }}
+          >
+            <div>
+              <h4>{editingId ? "Edit Product" : "Add New Product"}</h4>
+              <p>Enter product information and stock details.</p>
+            </div>
+
+            <button
+              type="button"
+              onClick={closeForm}
+              aria-label="Close form"
+              style={{
+                border: 0,
+                background: "transparent",
+                color: "#64748b",
+                padding: 5,
+              }}
+            >
+              <X size={19} />
+            </button>
+          </div>
+
+          <form onSubmit={handleSubmit}>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                gap: 15,
+              }}
+            >
+              <label>
+                <span style={labelStyle}>Product Name *</span>
+                <input
+                  style={inputStyle}
+                  value={form.name}
+                  onChange={(event) =>
+                    setForm({ ...form, name: event.target.value })
+                  }
+                  placeholder="Enter product name"
+                  required
+                />
+              </label>
+
+              <label>
+                <span style={labelStyle}>Cost Price (LKR) *</span>
+                <input
+                  style={inputStyle}
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.costPrice}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      costPrice: Number(event.target.value),
+                    })
+                  }
+                  required
+                />
+              </label>
+
+              <label>
+                <span style={labelStyle}>Selling Price (LKR) *</span>
+                <input
+                  style={inputStyle}
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.sellingPrice}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      sellingPrice: Number(event.target.value),
+                    })
+                  }
+                  required
+                />
+              </label>
+
+              <label>
+                <span style={labelStyle}>Stock Quantity *</span>
+                <input
+                  style={inputStyle}
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={form.stockQuantity}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      stockQuantity: Number(event.target.value),
+                    })
+                  }
+                  required
+                />
+              </label>
+<label>
+  <span style={labelStyle}>Category</span>
+  <input
+    style={inputStyle}
+    value={form.category}
+    onChange={(event) =>
+      setForm({ ...form, category: event.target.value })
+    }
+    placeholder="e.g. Display, Battery, Charger"
+  />
+</label>
+
+<label>
+  <span style={labelStyle}>Brand</span>
+  <input
+    style={inputStyle}
+    value={form.brand}
+    onChange={(event) =>
+      setForm({ ...form, brand: event.target.value })
+    }
+    placeholder="e.g. Samsung, Apple, Xiaomi"
+  />
+</label>
+
+<label>
+  <span style={labelStyle}>Model</span>
+  <input
+    style={inputStyle}
+    value={form.model}
+    onChange={(event) =>
+      setForm({ ...form, model: event.target.value })
+    }
+    placeholder="e.g. A15, iPhone 13"
+  />
+</label>
+              <label style={{ gridColumn: "1 / -1" }}>
+                <span style={labelStyle}>Description</span>
+                <textarea
+                  style={{
+                    ...inputStyle,
+                    minHeight: 85,
+                    resize: "vertical",
+                  }}
+                  value={form.description}
+                  onChange={(event) =>
+                    setForm({ ...form, description: event.target.value })
+                  }
+                  placeholder="Enter product description..."
+                />
+              </label>
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 9,
+                marginTop: 18,
+                flexWrap: "wrap",
+              }}
+            >
+              <button
+                type="button"
+                onClick={closeForm}
+                disabled={saving}
+                style={{
+                  padding: "9px 15px",
+                  border: "1px solid #dce2ea",
+                  borderRadius: 7,
+                  background: "#fff",
+                  color: "#536174",
+                }}
+              >
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                className="primary-button"
+                disabled={saving}
+              >
+                {saving
+                  ? "Saving..."
+                  : editingId
+                    ? "Update Product"
+                    : "Save Product"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {adjustingProduct && isOwner && (
+        <div className="panel" style={{ marginBottom: 18 }}>
+          <div
+            className="panel-heading"
+            style={{ alignItems: "center", marginBottom: 18 }}
+          >
+            <div>
+              <h4>Adjust Stock</h4>
+              <p>
+                {adjustingProduct.name} ({adjustingProduct.productCode})
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setAdjustingProduct(null)}
+              aria-label="Close stock adjustment"
+              style={{
+                border: 0,
+                background: "transparent",
+                color: "#64748b",
+                padding: 5,
+              }}
+            >
+              <X size={19} />
+            </button>
+          </div>
+
+          <form onSubmit={handleStockAdjustment}>
+            <label style={{ display: "block", maxWidth: 350 }}>
+              <span style={labelStyle}>New Stock Quantity</span>
+              <input
+                style={inputStyle}
+                type="number"
+                min="0"
+                step="1"
+                value={adjustmentQuantity}
+                onChange={(event) =>
+                  setAdjustmentQuantity(event.target.value)
+                }
+                required
+              />
+            </label>
+
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 9,
+                marginTop: 18,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setAdjustingProduct(null)}
+                disabled={saving}
+                style={{
+                  padding: "9px 15px",
+                  border: "1px solid #dce2ea",
+                  borderRadius: 7,
+                  background: "#fff",
+                  color: "#536174",
+                }}
+              >
+                Cancel
+              </button>
+
+              <button
+                type="submit"
+                className="primary-button"
+                disabled={saving}
+              >
+                {saving ? "Updating..." : "Update Stock"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      <div className="panel">
+        <div
+          className="panel-heading"
+          style={{ alignItems: "center", marginBottom: 15 }}
+        >
+          <div>
+            <h4>All Products</h4>
+            <p>{filteredProducts.length} products found</p>
+          </div>
+
+          <div style={{ color: "#718096", fontSize: 12 }}>
+            <Boxes size={15} style={{ verticalAlign: "middle" }} />{" "}
+            {products.length} Total
+          </div>
+        </div>
+
+        {loading ? (
+          <p style={{ padding: 25, textAlign: "center", color: "#718096" }}>
+            Loading products...
+          </p>
+        ) : filteredProducts.length === 0 ? (
+          <div style={{ padding: 35, textAlign: "center", color: "#718096" }}>
+            <Package size={30} style={{ margin: "0 auto 10px" }} />
+            <p style={{ margin: 0, fontSize: 13 }}>
+              {search
+                ? "No matching products found."
+                : "No products yet. Add your first product."}
+            </p>
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Product Code</th>
+                  <th>Photo</th>
+                  <th>Product</th>
+                  {isOwner && <th>Cost Price</th>}
+                  <th>Selling Price</th>
+                  <th>Available Stock</th>
+                  {isOwner && <th>Actions</th>}
+                </tr>
+              </thead>
+
+              <tbody>
+                {filteredProducts.map((product) => (
+                  <tr key={product.id}>
+                    <td style={{ fontWeight: 650, whiteSpace: "nowrap" }}>
+                      {product.productCode}
+                    </td>
+                    <td>
+  {productPhotos[product.id] ? (
+    <img
+      src={productPhotos[product.id]}
+      alt={product.name}
+      style={{
+        width: 58,
+        height: 58,
+        objectFit: "contain",
+        borderRadius: 7,
+        border: "1px solid #dce2ea",
+        background: "#fff",
+      }}
+    />
+  ) : (
+    <div
+      style={{
+        width: 58,
+        height: 58,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        border: "1px dashed #cbd5e1",
+        borderRadius: 7,
+        color: "#94a3b8",
+        fontSize: 10,
+      }}
+    >
+      No Photo
+    </div>
+  )}
+</td>
+
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{product.name}</div>
+                      {product.description && (
+                        <div
+                          style={{
+                            color: "#8792a2",
+                            fontSize: 11,
+                            maxWidth: 220,
+                          }}
+                        >
+                          {product.description}
+                        </div>
+                      )}
+                    </td>
+
+                    {isOwner && (
+                      <td style={{ whiteSpace: "nowrap" }}>
+                        {formatCurrency(product.costPrice)}
+                      </td>
+                    )}
+
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      {formatCurrency(product.sellingPrice)}
+                    </td>
+
+                    <td>
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 5,
+                          color:
+                            product.stockQuantity <= 0
+                              ? "#b42318"
+                              : product.stockQuantity <= 5
+                                ? "#b54708"
+                                : "#167044",
+                          fontWeight: 650,
+                          fontSize: 12,
+                        }}
+                      >
+                        {product.stockQuantity}
+                        {product.stockQuantity <= 0
+                          ? " (Out of stock)"
+                          : product.stockQuantity <= 5
+                            ? " (Low stock)"
+                            : ""}
+                      </span>
+                    </td>
+
+                    {isOwner && (
+                      <td>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 7,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openEditForm(product)}
+                            title="Edit product"
+                            aria-label={`Edit ${product.name}`}
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              width: 32,
+                              height: 32,
+                              border: "1px solid #dce2ea",
+                              borderRadius: 7,
+                              background: "#fff",
+                              color: "#536174",
+                            }}
+                          >
+                            <Pencil size={14} />
+                          </button>
+                          <button
+  type="button"
+  onClick={() => void handleUploadPhoto(product)}
+  title="Upload or change product photo"
+  aria-label={`Upload photo for ${product.name}`}
+  disabled={uploadingPhotoId === product.id}
+  style={{
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: 32,
+    height: 32,
+    border: "1px solid #dce2ea",
+    borderRadius: 7,
+    background: "#fff",
+    color: "#536174",
+    opacity: uploadingPhotoId === product.id ? 0.5 : 1,
+  }}
+>
+  {uploadingPhotoId === product.id ? "..." : "📷"}
+</button>
+
+                          <button
+                            type="button"
+                            onClick={() => openStockAdjustment(product)}
+                            title="Adjust stock"
+                            aria-label={`Adjust stock for ${product.name}`}
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              width: 32,
+                              height: 32,
+                              border: "1px solid #dce2ea",
+                              borderRadius: 7,
+                              background: "#fff",
+                              color: "#536174",
+                            }}
+                          >
+                            <ArrowUpDown size={14} />
+                          </button>
+<button
+  type="button"
+  onClick={() => void handleDeleteProduct(product)}
+  title="Delete product"
+  aria-label={`Delete ${product.name}`}
+  disabled={deletingId === product.id}
+  style={{
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: 32,
+    height: 32,
+    border: "1px solid #fecdca",
+    borderRadius: 7,
+    background: "#fff",
+    color: "#b42318",
+    opacity: deletingId === product.id ? 0.5 : 1,
+    cursor: deletingId === product.id ? "not-allowed" : "pointer",
+  }}
+>
+  <Trash2 size={14} />
+</button>
+
+
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
