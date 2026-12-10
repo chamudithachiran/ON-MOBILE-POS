@@ -1,6 +1,6 @@
-"use client";
+﻿"use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   Receipt,
   Search,
@@ -28,7 +28,10 @@ type RepairRecord = {
   createdAt: string;
   updatedAt: string;
 };
-
+type RepairCartItem = {
+  productId: string;
+  quantity: number;
+};
 const statusLabels: Record<RepairRecord["status"], string> = {
   RECEIVED: "Received",
   REPAIRING: "Repairing",
@@ -52,6 +55,7 @@ const paymentStatusLabels: Record<RepairPaymentStatus, string> = {
 const emptyBillForm = {
   repairId: "",
   totalAmount: "",
+  repairCharge: "",
   discountAmount: "0",
   initialPayment: "0",
   paymentMethod: "CASH" as PaymentMethod,
@@ -124,6 +128,42 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
         )
         .join("")
     : `<tr><td colspan="2">No payments recorded.</td></tr>`;
+
+  const itemsSubtotal = bill.items.reduce(
+    (total, item) => total + item.lineTotal,
+    0
+  );
+
+  const productItemsHtml = bill.items.length
+    ? `
+      <h2>Spare Parts / Accessories</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Product</th>
+            <th>Qty</th>
+            <th class="amount">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${bill.items
+            .map(
+              (item) => `
+                <tr>
+                  <td>${escapeHtml(item.productName)}<br />
+                    <span class="muted">${escapeHtml(item.productCode)} · ${escapeHtml(formatCurrency(item.unitPrice))} each</span>
+                  </td>
+                  <td>${item.quantity}</td>
+                  <td class="amount">${escapeHtml(formatCurrency(item.lineTotal))}</td>
+                </tr>
+              `
+            )
+            .join("")}
+        </tbody>
+      </table>
+    `
+    : "";
+
 
   printWindow.document.open();
   printWindow.document.write(`
@@ -279,6 +319,8 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
           Repair Status: ${escapeHtml(statusLabels[bill.repairStatus])}
         </div>
 
+                ${productItemsHtml}
+
         <h2>Payment History</h2>
         <table>
           <thead>
@@ -290,12 +332,50 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
           <tbody>${paymentsHtml}</tbody>
         </table>
 
+
         <div class="summary">
-          ${bill.discountAmount > 0 ? `<div><span>Discount</span><strong>${escapeHtml(formatCurrency(bill.discountAmount))}</strong></div>` : ""}
-          <div><span>Total Charge</span><strong>${escapeHtml(formatCurrency(bill.totalAmount))}</strong></div>
-          <div><span>Paid Amount</span><strong>${escapeHtml(formatCurrency(bill.paidAmount))}</strong></div>
-          <div class="balance"><span>Balance Due</span><strong>${escapeHtml(formatCurrency(bill.balanceDue))}</strong></div>
+          <div>
+            <span>Repair Charge</span>
+            <strong>${escapeHtml(formatCurrency(bill.repairCharge))}</strong>
+          </div>
+          ${
+            bill.items.length > 0
+              ? `
+                <div>
+                  <span>Product Items Subtotal</span>
+                  <strong>${escapeHtml(formatCurrency(itemsSubtotal))}</strong>
+                </div>
+              `
+              : ""
+          }
+          <div>
+            <span>Gross Total</span>
+            <strong>${escapeHtml(formatCurrency(bill.grossTotal))}</strong>
+          </div>
+          ${
+            bill.discountAmount > 0
+              ? `
+                <div>
+                  <span>Discount</span>
+                  <strong>${escapeHtml(formatCurrency(bill.discountAmount))}</strong>
+                </div>
+              `
+              : ""
+          }
+          <div>
+            <span>Final Total</span>
+            <strong>${escapeHtml(formatCurrency(bill.totalAmount))}</strong>
+          </div>
+          <div>
+            <span>Paid Amount</span>
+            <strong>${escapeHtml(formatCurrency(bill.paidAmount))}</strong>
+          </div>
+          <div class="balance">
+            <span>Balance Due</span>
+            <strong>${escapeHtml(formatCurrency(bill.balanceDue))}</strong>
+          </div>
         </div>
+
 
         <div class="footer">
           <strong>Thank You!</strong>
@@ -317,6 +397,11 @@ export default function RepairBillingManagement({
 }) {
   const [repairs, setRepairs] = useState<RepairRecord[]>([]);
   const [bills, setBills] = useState<RepairBillRecord[]>([]);
+const [products, setProducts] = useState<ProductRecord[]>([]);
+const [barcodeInput, setBarcodeInput] = useState("");
+const [selectedProductId, setSelectedProductId] = useState("");
+const [repairCart, setRepairCart] = useState<RepairCartItem[]>([]);
+const repairCartRef = useRef<RepairCartItem[]>([]);
 
   const [form, setForm] = useState(emptyBillForm);
   const [paymentAmount, setPaymentAmount] = useState("");
@@ -356,10 +441,11 @@ export default function RepairBillingManagement({
         throw new Error("Desktop application is not available.");
       }
 
-      const [repairRecords, billResult] = await Promise.all([
-        api.repairBills.availableRepairs(),
-        api.repairBills.list(),
-      ]);
+     const [repairRecords, billResult, productRecords] = await Promise.all([
+  api.repairBills.availableRepairs(),
+  api.repairBills.list(),
+  api.products.list(),
+]);
 
       if (!billResult.success) {
         throw new Error(
@@ -369,6 +455,7 @@ export default function RepairBillingManagement({
 
       setRepairs(repairRecords);
       setBills(billResult.bills);
+      setProducts(productRecords);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not load billing data."
@@ -459,7 +546,17 @@ export default function RepairBillingManagement({
     () => repairs.find((repair) => repair.id === form.repairId),
     [repairs, form.repairId]
   );
+  const repairProductSubtotal = useMemo(
+    () =>
+      repairCart.reduce((total, item) => {
+        const product = products.find(
+          (p) => p.id === item.productId
+        );
 
+        return total + (product ? product.sellingPrice * item.quantity : 0);
+      }, 0),
+    [repairCart, products]
+  );
   const filteredBills = useMemo(() => {
     const query = search.trim().toLowerCase();
 
@@ -480,23 +577,99 @@ export default function RepairBillingManagement({
 
   function closeCreateForm() {
     setShowCreateForm(false);
+    repairCartRef.current = [];
+setRepairCart([]);
+setBarcodeInput("");
+setSelectedProductId("");
     setForm(emptyBillForm);
   }
 
   function openCreateForm() {
     setForm(emptyBillForm);
+    repairCartRef.current = [];
+setRepairCart([]);
+setBarcodeInput("");
+setSelectedProductId("");
     setError("");
     setMessage("");
     setShowCreateForm(true);
     setShowPaymentForm(false);
   }
+  function addProductToRepairCart(
+    productId: string,
+    quantity: number = 1
+  ) {
+    setError("");
+    setMessage("");
+
+    const product = products.find(
+      (item) => item.id === productId
+    );
+
+    if (!product) {
+      setError("Please select a valid product.");
+      return;
+    }
+
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+      setError("Please enter a valid product quantity.");
+      return;
+    }
+
+  const existingQuantity =
+  repairCartRef.current.find(
+    (item) => item.productId === product.id
+  )?.quantity || 0;
+
+    if (existingQuantity + quantity > product.stockQuantity) {
+      setError(
+        `Only ${product.stockQuantity} units are available for ${product.name}.`
+      );
+      return;
+    }
+
+    const existing = repairCartRef.current.find(
+  (item) => item.productId === product.id
+);
+
+const updatedCart = existing
+  ? repairCartRef.current.map((item) =>
+      item.productId === product.id
+        ? { ...item, quantity: item.quantity + quantity }
+        : item
+    )
+  : [...repairCartRef.current, { productId: product.id, quantity }];
+
+repairCartRef.current = updatedCart;
+setRepairCart(updatedCart);
+  }
+  function handleRepairBarcodeScan(value: string) {
+  const barcode = value.trim();
+
+  if (!barcode) return;
+
+  const product = products.find(
+    (item) => item.barcode === barcode
+  );
+
+  if (!product) {
+    setError(`Barcode not found: ${barcode}`);
+    setBarcodeInput("");
+    return;
+  }
+
+  addProductToRepairCart(product.id, 1);
+  setBarcodeInput("");
+  setSelectedProductId("");
+}
 
   async function handleCreateBill(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const totalAmount = Number(form.totalAmount);
+    const repairCharge = Number(form.repairCharge);
     const discountAmount = Number(form.discountAmount);
-    const discountedTotal = totalAmount - discountAmount;
+    const grossTotal = repairCharge + repairProductSubtotal;
+    const discountedTotal = grossTotal - discountAmount;
     const initialPayment = Number(form.initialPayment);
 
     if (!form.repairId) {
@@ -505,14 +678,17 @@ export default function RepairBillingManagement({
     }
 
     if (
-      !Number.isFinite(totalAmount) ||
-      totalAmount <= 0 ||
+      !Number.isFinite(repairCharge) ||
+      repairCharge < 0 ||
+      repairCharge > 1000000000 ||
+      !Number.isFinite(grossTotal) ||
+      grossTotal <= 0 ||
       !Number.isFinite(initialPayment) ||
       initialPayment < 0 ||
       !Number.isFinite(discountAmount) ||
       discountAmount < 0 ||
       (!isOwner && ![0, 200, 300, 400, 500].includes(discountAmount)) ||
-      discountAmount >= totalAmount
+      discountAmount >= grossTotal
     ) {
       setError("Please enter valid bill and advance amounts.");
       return;
@@ -537,7 +713,11 @@ export default function RepairBillingManagement({
 
       const result = await api.create({
         repairId: form.repairId,
-        totalAmount,
+        repairCharge,
+        items: repairCart.map((item) => ({
+          productId: item.productId,
+          quantity: item.quantity,
+        })),
         discountAmount,
         initialPayment,
         paymentMethod: form.paymentMethod,
@@ -560,6 +740,7 @@ export default function RepairBillingManagement({
       setSaving(false);
     }
   }
+
 
   function openPaymentForm(bill: RepairBillRecord) {
     setSelectedBill(bill);
@@ -1019,22 +1200,140 @@ export default function RepairBillingManagement({
                   </div>
                 </>
               )}
+<div style={{ gridColumn: "1 / -1" }}>
+  <h4 style={{ marginBottom: 12 }}>Spare Parts / Accessories</h4>
+
+  <label>
+    <span style={labelStyle}>Scan Product Barcode</span>
+    <input
+      style={inputStyle}
+      value={barcodeInput}
+      onChange={(event) => setBarcodeInput(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          handleRepairBarcodeScan(barcodeInput);
+        }
+      }}
+      placeholder="Scan barcode and press Enter..."
+      autoComplete="off"
+    />
+  </label>
+
+  <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
+    <select
+      style={{ ...inputStyle, flex: 1 }}
+      value={selectedProductId}
+      onChange={(event) => setSelectedProductId(event.target.value)}
+    >
+      <option value="">Select a product</option>
+      {products
+        .filter((product) => product.stockQuantity > 0)
+        .map((product) => (
+          <option key={product.id} value={product.id}>
+            {product.productCode} - {product.name} - {formatCurrency(product.sellingPrice)}
+          </option>
+        ))}
+    </select>
+
+    <button
+      type="button"
+      className="primary-button"
+      disabled={!selectedProductId}
+      onClick={() => {
+        addProductToRepairCart(selectedProductId, 1);
+        setSelectedProductId("");
+      }}
+    >
+      <Plus size={15} />
+      Add
+    </button>
+  </div>
+</div>
+{repairCart.length > 0 && (
+  <div
+    style={{
+      gridColumn: "1 / -1",
+      padding: 14,
+      border: "1px solid #e5eaf0",
+      borderRadius: 8,
+    }}
+  >
+    <h4 style={{ marginBottom: 12 }}>Selected Product Items</h4>
+
+    {repairCart.map((item) => {
+      const product = products.find(
+        (p) => p.id === item.productId
+      );
+
+      if (!product) return null;
+
+      return (
+        <div
+          key={item.productId}
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: 10,
+            padding: "10px 0",
+            borderBottom: "1px solid #e5eaf0",
+          }}
+        >
+          <div>
+            <strong>{product.name}</strong>
+            <div style={{ fontSize: 12, color: "#8792a2" }}>
+              {formatCurrency(product.sellingPrice)} × {item.quantity}
+            </div>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <strong>
+              {formatCurrency(product.sellingPrice * item.quantity)}
+            </strong>
+
+            <button
+              type="button"
+             onClick={() => {
+  const updatedCart = repairCartRef.current.filter(
+    (cartItem) => cartItem.productId !== item.productId
+  );
+
+  repairCartRef.current = updatedCart;
+  setRepairCart(updatedCart);
+}}
+              style={{
+                border: "none",
+                background: "transparent",
+                color: "#dc2626",
+                cursor: "pointer",
+              }}
+              aria-label={`Remove ${product.name}`}
+            >
+              <Trash2 size={16} />
+            </button>
+          </div>
+        </div>
+      );
+    })}
+  </div>
+)}
 
               <label>
-                <span style={labelStyle}>Total Repair Charge (LKR) *</span>
+                <span style={labelStyle}>Repair Charge (LKR)</span>
                 <input
                   style={inputStyle}
                   type="number"
-                  min="0.01"
+                  min="0"
                   step="0.01"
-                  value={form.totalAmount}
+                  value={form.repairCharge}
                   onChange={(event) =>
-                    setForm({ ...form, totalAmount: event.target.value })
+                    setForm({ ...form, repairCharge: event.target.value })
                   }
-                  placeholder="Enter total charge"
-                  required
+                  placeholder="Enter repair charge"
                 />
               </label>
+
 
               {isOwner ? (
                 <label>
@@ -1107,8 +1406,8 @@ export default function RepairBillingManagement({
                 </label>
               )}
 
-              {Number(form.totalAmount) > 0 &&
-                Number(form.initialPayment) >= 0 && (
+              {(Number(form.repairCharge) + repairProductSubtotal) > 0 &&
+  Number(form.initialPayment) >= 0 && (
                   <div
                     style={{
                       gridColumn: "1 / -1",
@@ -1130,7 +1429,10 @@ export default function RepairBillingManagement({
                         {formatCurrency(
                           Math.max(
                             0,
-                            Number(form.totalAmount) - (isOwner ? 0 : Number(form.discountAmount)) - Number(form.initialPayment)
+                            Number(form.repairCharge) +
+  repairProductSubtotal -
+  Number(form.discountAmount) -
+  Number(form.initialPayment)
                           )
                         )}
                       </strong>
@@ -1232,7 +1534,51 @@ export default function RepairBillingManagement({
                 gap: 10,
               }}
             >
-              <span>Total Charge</span>
+                          <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                gap: 10,
+                marginBottom: 7,
+              }}
+            >
+              <span>Repair Charge</span>
+              <strong>{formatCurrency(selectedBill.repairCharge)}</strong>
+            </div>
+
+            {selectedBill.items.length > 0 && (
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: 10,
+                  marginBottom: 7,
+                }}
+              >
+                <span>Product Items Subtotal</span>
+                <strong>
+                  {formatCurrency(
+                    selectedBill.items.reduce(
+                      (total, item) => total + item.lineTotal,
+                      0
+                    )
+                  )}
+                </strong>
+              </div>
+            )}
+
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                gap: 10,
+                marginBottom: 7,
+              }}
+            >
+              <span>Gross Total</span>
+              <strong>{formatCurrency(selectedBill.grossTotal)}</strong>
+            </div>
+              <span>Final Total</span>
               <strong>{formatCurrency(selectedBill.totalAmount)}</strong>
             </div>
 
@@ -1605,8 +1951,39 @@ export default function RepairBillingManagement({
               fontSize: 12,
             }}
           >
+                       <div>
+              <div style={{ color: "#8792a2" }}>Repair Charge</div>
+              <strong>{formatCurrency(selectedBill.repairCharge)}</strong>
+            </div>
+
+            {selectedBill.items.length > 0 && (
+              <div>
+                <div style={{ color: "#8792a2" }}>Product Items Subtotal</div>
+                <strong>
+                  {formatCurrency(
+                    selectedBill.items.reduce(
+                      (total, item) => total + item.lineTotal,
+                      0
+                    )
+                  )}
+                </strong>
+              </div>
+            )}
+
             <div>
-              <div style={{ color: "#8792a2" }}>Total Charge</div>
+              <div style={{ color: "#8792a2" }}>Gross Total</div>
+              <strong>{formatCurrency(selectedBill.grossTotal)}</strong>
+            </div>
+
+            {selectedBill.discountAmount > 0 && (
+              <div>
+                <div style={{ color: "#8792a2" }}>Discount</div>
+                <strong>{formatCurrency(selectedBill.discountAmount)}</strong>
+              </div>
+            )}
+
+            <div>
+              <div style={{ color: "#8792a2" }}>Final Total</div>
               <strong>{formatCurrency(selectedBill.totalAmount)}</strong>
             </div>
 

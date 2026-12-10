@@ -156,9 +156,14 @@ contextBridge.exposeInMainWorld("desktop", {
     list: () =>
       ipcRenderer.invoke("repair-bills:list"),
 
+
     create: (input: {
       repairId: string;
-      totalAmount: number;
+      repairCharge: number;
+      items: {
+        productId: string;
+        quantity: number;
+      }[];
       discountAmount: number;
       initialPayment: number;
       paymentMethod?:
@@ -168,6 +173,7 @@ contextBridge.exposeInMainWorld("desktop", {
         | "OTHER";
     }) =>
       ipcRenderer.invoke("repair-bills:create", input),
+
 
     addPayment: (
       billId: string,
@@ -253,6 +259,7 @@ dashboard: {
       costPrice: number;
       sellingPrice: number;
       stockQuantity: number;
+      barcode?: string;
     }) =>
       ipcRenderer.invoke("products:create", input),
 
@@ -264,6 +271,7 @@ dashboard: {
         costPrice: number;
         sellingPrice: number;
         stockQuantity: number;
+        barcode?: string;
       }
     ) =>
       ipcRenderer.invoke("products:update", id, input),

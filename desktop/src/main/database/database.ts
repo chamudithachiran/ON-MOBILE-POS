@@ -105,7 +105,7 @@ export function initializeDatabase(): Database.Database {
 
     CREATE INDEX IF NOT EXISTS idx_repairs_status
     ON repairs(status);
-    
+
     INSERT OR IGNORE INTO schema_migrations (version)
     VALUES (3);
   `);
@@ -135,7 +135,7 @@ export function initializeDatabase(): Database.Database {
     INSERT OR IGNORE INTO schema_migrations (version)
     VALUES (4);
   `);
-  
+
     // Migration 4: Products / Inventory.
   database.exec(`
     CREATE TABLE IF NOT EXISTS products (
@@ -469,7 +469,7 @@ export function initializeDatabase(): Database.Database {
   migration12();
 
 
-  
+
   // Migration 13: Product Photo Catalog Metadata.
   const migration13 = database.transaction(() => {
     const columns = database!
@@ -533,6 +533,170 @@ export function initializeDatabase(): Database.Database {
   migration14();
 
 
+
+  // Migration 15: Add Unique Product Barcodes.
+  const migration15 = database.transaction(() => {
+    const columns = database!
+      .prepare("PRAGMA table_info(products)")
+      .all() as { name: string }[];
+
+    if (!columns.some((column) => column.name === "barcode")) {
+      database!.exec(`
+        ALTER TABLE products
+        ADD COLUMN barcode TEXT
+      `);
+    }
+
+    // Normalize existing barcode values.
+    database!.exec(`
+      UPDATE products
+      SET barcode = TRIM(barcode)
+      WHERE barcode IS NOT NULL
+    `);
+
+    // Stop migration if existing barcodes contain duplicates.
+    const duplicates = database!
+      .prepare(`
+        SELECT barcode
+        FROM products
+        WHERE barcode IS NOT NULL
+          AND barcode <> ''
+        GROUP BY barcode
+        HAVING COUNT(*) > 1
+      `)
+      .all() as { barcode: string }[];
+
+    if (duplicates.length > 0) {
+      throw new Error(
+        "Migration 15 stopped: Duplicate product barcodes found. Please resolve them before continuing."
+      );
+    }
+
+    const products = database!
+      .prepare("SELECT id, barcode FROM products ORDER BY product_code")
+      .all() as { id: string; barcode: string | null }[];
+
+    // Keep all existing barcode numbers reserved.
+    const usedBarcodes = new Set(
+      products
+        .map((product) => product.barcode)
+        .filter((barcode): barcode is string => Boolean(barcode))
+    );
+
+    const updateBarcode = database!.prepare(`
+      UPDATE products
+      SET barcode = ?
+      WHERE id = ?
+    `);
+
+    let nextNumber = 1;
+
+    products.forEach((product) => {
+      if (product.barcode) return;
+
+      let barcode = "";
+
+      do {
+        barcode = `200${String(nextNumber).padStart(9, "0")}`;
+        nextNumber++;
+      } while (usedBarcodes.has(barcode));
+
+      updateBarcode.run(barcode, product.id);
+      usedBarcodes.add(barcode);
+    });
+
+    // Enforce barcode uniqueness.
+    database!.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_products_barcode
+      ON products(barcode)
+    `);
+
+    database!
+      .prepare(`
+        INSERT OR IGNORE INTO schema_migrations (version)
+        VALUES (15)
+      `)
+      .run();
+  });
+
+  const migration15Applied = database
+    .prepare("SELECT 1 FROM schema_migrations WHERE version = 15")
+    .get();
+
+  if (!migration15Applied) {
+    migration15();
+  }
+
+    // Migration 16: Repair Bill Product Items.
+  const migration16 = database.transaction(() => {
+    const repairBillColumns = database!
+      .prepare("PRAGMA table_info(repair_bills)")
+      .all() as { name: string }[];
+
+    const repairChargeColumnAdded = !repairBillColumns.some(
+      (column) => column.name === "repair_charge"
+    );
+
+    if (repairChargeColumnAdded) {
+      database!.exec(`
+        ALTER TABLE repair_bills
+        ADD COLUMN repair_charge REAL NOT NULL DEFAULT 0
+      `);
+
+      // Restore the original repair charge for existing bills.
+      // Existing total_amount already contains the discounted final total.
+      database!.exec(`
+        UPDATE repair_bills
+        SET repair_charge = total_amount + discount_amount
+      `);
+    }
+
+    database!.exec(`
+      CREATE TABLE IF NOT EXISTS repair_bill_items (
+        id TEXT PRIMARY KEY,
+        bill_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        product_code TEXT NOT NULL,
+        product_name TEXT NOT NULL,
+        unit_price REAL NOT NULL,
+        quantity INTEGER NOT NULL,
+        line_total REAL NOT NULL,
+        cost_price_at_sale REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        FOREIGN KEY (bill_id)
+          REFERENCES repair_bills(id)
+          ON DELETE CASCADE,
+
+        FOREIGN KEY (product_id)
+          REFERENCES products(id)
+          ON DELETE RESTRICT,
+
+        CHECK (quantity > 0),
+        CHECK (unit_price >= 0),
+        CHECK (line_total >= 0),
+        CHECK (cost_price_at_sale >= 0)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_repair_bill_items_bill_id
+      ON repair_bill_items(bill_id);
+    `);
+
+    database!
+      .prepare(`
+        INSERT OR IGNORE INTO schema_migrations (version)
+        VALUES (16)
+      `)
+      .run();
+  });
+
+  const migration16Applied = database
+    .prepare("SELECT 1 FROM schema_migrations WHERE version = 16")
+    .get();
+
+  if (!migration16Applied) {
+    migration16();
+  }
 
   database.exec(`
     INSERT OR IGNORE INTO schema_migrations (version)

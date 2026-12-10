@@ -2,6 +2,7 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import JsBarcode from "jsbarcode";
 import {
   Plus,
   Search,
@@ -12,12 +13,14 @@ import {
   Boxes,
   ArrowUpDown,
   Trash2,
+  Printer,
 } from "lucide-react";
 
 
 type ProductRecord = {
   id: string;
   productCode: string;
+  barcode: string;
   name: string;
   description: string;
   costPrice: number;
@@ -37,6 +40,7 @@ type ProductInput = {
   costPrice: number;
   sellingPrice: number;
   stockQuantity: number;
+  barcode: string;
   category: string;
   brand: string;
   model: string;
@@ -48,6 +52,7 @@ const emptyForm: ProductInput = {
   costPrice: 0,
   sellingPrice: 0,
   stockQuantity: 0,
+  barcode: "",
   category: "",
   brand: "",
   model: "",
@@ -98,6 +103,141 @@ export default function ProductsManagement({
     useState<ProductSalesSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryError, setSummaryError] = useState("");
+  const [barcodePrintProduct, setBarcodePrintProduct] =
+  useState<ProductRecord | null>(null);
+
+const [barcodePrintQuantity, setBarcodePrintQuantity] =
+  useState("1");
+
+      function handlePrintBarcode(product: ProductRecord) {
+    if (!product.barcode.trim()) {
+      setError("This product does not have a barcode.");
+      return;
+    }
+
+    setError("");
+    setBarcodePrintQuantity("1");
+    setBarcodePrintProduct(product);
+  }
+
+  function printBarcodeStickers(
+    product: ProductRecord,
+    quantity: number
+  ) {
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
+      setError("Please enter a quantity between 1 and 100.");
+      return;
+    }
+
+    const barcodeSvg = document.createElementNS(
+      "http://www.w3.org/2000/svg",
+      "svg"
+    );
+
+    JsBarcode(barcodeSvg, product.barcode, {
+      format: "CODE128",
+      displayValue: true,
+      width: 1.5,
+      height: 45,
+      margin: 2,
+      fontSize: 12,
+    });
+
+    const escapeHtml = (value: string) =>
+      value.replace(/[&<>"']/g, (character) => {
+        const entities: Record<string, string> = {
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        };
+
+        return entities[character];
+      });
+
+    const printWindow = window.open("", "_blank", "width=600,height=600");
+
+    if (!printWindow) {
+      setError("Please allow pop-ups to print barcode stickers.");
+      return;
+    }
+
+    const stickers = Array.from({ length: quantity }, () => `
+      <div class="sticker">
+        <strong>ON MOBILE</strong>
+        <div class="product-name">${escapeHtml(product.name)}</div>
+        <div class="price">${escapeHtml(formatCurrency(product.sellingPrice))}</div>
+        ${barcodeSvg.outerHTML}
+      </div>
+    `).join("");
+
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Barcode Stickers</title>
+          <style>
+            @page {
+              size: 50mm 30mm;
+              margin: 0;
+            }
+
+            body {
+              margin: 0;
+              font-family: Arial, sans-serif;
+            }
+
+            .sticker {
+              width: 50mm;
+              height: 30mm;
+              box-sizing: border-box;
+              padding: 2mm;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+              text-align: center;
+              overflow: hidden;
+              page-break-after: always;
+            }
+
+            .sticker strong {
+              font-size: 11px;
+            }
+
+            .product-name {
+              font-size: 10px;
+              font-weight: bold;
+              margin-top: 1mm;
+            }
+
+            .price {
+              font-size: 10px;
+              margin-top: 1mm;
+            }
+
+            svg {
+              max-width: 100%;
+              height: 12mm;
+            }
+          </style>
+        </head>
+        <body>
+          ${stickers}
+          <script>
+            window.onload = function() {
+              window.print();
+            };
+          </script>
+        </body>
+      </html>
+    `);
+
+    printWindow.document.close();
+    setError("");
+    setBarcodePrintProduct(null);
+  }
 
   async function loadProducts() {
     try {
@@ -115,6 +255,7 @@ export default function ProductsManagement({
 setProducts(
   records.map((product) => ({
     ...product,
+    barcode: product.barcode,
     costPrice: product.costPrice ?? 0,
   }))
 );
@@ -306,6 +447,7 @@ model: product.model ?? "",
       costPrice: product.costPrice,
       sellingPrice: product.sellingPrice,
       stockQuantity: product.stockQuantity,
+      barcode: product.barcode,
     });
 
     setEditingId(product.id);
@@ -951,7 +1093,17 @@ async function handleUploadPhoto(product: ProductRecord) {
                   required
                 />
               </label>
-
+              <label>
+                <span style={labelStyle}>Barcode Number</span>
+                <input
+                  style={inputStyle}
+                  value={form.barcode}
+                  onChange={(event) =>
+                    setForm({ ...form, barcode: event.target.value })
+                  }
+                  placeholder="Auto-generated if left empty"
+                />
+              </label>
               <label>
                 <span style={labelStyle}>Cost Price (LKR) *</span>
                 <input
@@ -1320,6 +1472,26 @@ async function handleUploadPhoto(product: ProductRecord) {
                             gap: 7,
                           }}
                         >
+                                                    <button
+                            type="button"
+                            onClick={() => handlePrintBarcode(product)}
+                            title="Print barcode stickers"
+                            aria-label={`Print barcode for ${product.name}`}
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              width: 32,
+                              height: 32,
+                              border: "1px solid #dce2ea",
+                              borderRadius: 7,
+                              background: "#fff",
+                              color: "#536174",
+                              fontSize: 10,
+                            }}
+                          >
+                            BAR
+                          </button>
                           <button
                             type="button"
                             onClick={() => openEditForm(product)}
@@ -1412,7 +1584,94 @@ async function handleUploadPhoto(product: ProductRecord) {
               </tbody>
             </table>
           </div>
-        )}
+         )}
+
+      {barcodePrintProduct && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 9999,
+            background: "rgba(0,0,0,0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 20,
+          }}
+        >
+          <div
+            style={{
+              width: "100%",
+              maxWidth: 400,
+              background: "#fff",
+              borderRadius: 12,
+              padding: 24,
+              boxShadow: "0 10px 30px rgba(0,0,0,0.2)",
+            }}
+          >
+            <h3 style={{ marginTop: 0 }}>Print Barcode Stickers</h3>
+
+            <p style={{ marginBottom: 16 }}>
+              {barcodePrintProduct.name}
+            </p>
+
+            <label>
+              <span style={labelStyle}>Sticker Quantity (1–100)</span>
+              <input
+                type="number"
+                min="1"
+                max="100"
+                step="1"
+                autoFocus
+                style={inputStyle}
+                value={barcodePrintQuantity}
+                onChange={(event) =>
+                  setBarcodePrintQuantity(event.target.value)
+                }
+              />
+            </label>
+
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: 10,
+                marginTop: 24,
+              }}
+            >
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setBarcodePrintProduct(null)}
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                className="primary-button"
+                onClick={() => {
+                  const quantity = Number(barcodePrintQuantity);
+
+                  if (
+                    !Number.isInteger(quantity) ||
+                    quantity < 1 ||
+                    quantity > 100
+                  ) {
+                    setError("Please enter a quantity between 1 and 100.");
+                    return;
+                  }
+
+                  printBarcodeStickers(barcodePrintProduct, quantity);
+                }}
+              >
+                <Printer size={15} /> Print
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       </div>
     </div>
   );

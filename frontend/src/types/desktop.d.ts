@@ -1,4 +1,4 @@
-
+﻿
 export {};
 
 declare global {
@@ -56,6 +56,7 @@ declare global {
       name: string;
       productCode: string;
       stockQuantity: number;
+      barcode?: string;
     }[];
 
     recentRepairs: {
@@ -74,6 +75,7 @@ declare global {
     id: string;
     productId: string;
     productCode: string;
+    barcode: string;
     productName: string;
     unitPrice: number;
     quantity: number;
@@ -129,13 +131,25 @@ declare global {
   receivedByRole: "OWNER" | "EMPLOYEE" | null;
   createdAt: string;
 }
+interface RepairBillItem {
+    id: string;
+    productId: string;
+    productCode: string;
+    productName: string;
+    unitPrice: number;
+    quantity: number;
+    lineTotal: number;
+  }
 
   interface RepairBillRecord {
     id: string;
     billNumber: string;
     repairId: string;
+    repairCharge: number;
+    grossTotal: number;
     totalAmount: number;
     discountAmount: number;
+    items: RepairBillItem[];
     paidAmount: number;
     balanceDue: number;
     paymentStatus: RepairPaymentStatus;
@@ -152,7 +166,11 @@ declare global {
 
   interface RepairBillInput {
     repairId: string;
-    totalAmount: number;
+    repairCharge: number;
+    items: {
+      productId: string;
+      quantity: number;
+    }[];
     discountAmount: number;
     initialPayment: number;
     paymentMethod?: PaymentMethod;
@@ -469,14 +487,16 @@ customerBills: {
     costPrice: number;
     sellingPrice: number;
     stockQuantity: number;
+    barcode?: string;
     category?: string;
     brand?: string;
     model?: string;
   }
 
-   interface ProductRecord {
+      interface ProductRecord {
     id: string;
     productCode: string;
+    barcode: string;
     name: string;
     description: string;
 

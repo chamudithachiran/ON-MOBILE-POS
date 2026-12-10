@@ -12,12 +12,14 @@ export type ProductInput = {
   category?: string;
   brand?: string;
   model?: string;
+  barcode?: string;
   photoPath?: string | null;
 };
 
 export type ProductRecord = {
   id: string;
   productCode: string;
+  barcode: string;
   name: string;
   description: string;
   costPrice: number;
@@ -34,6 +36,7 @@ export type ProductRecord = {
 type ProductRow = {
   id: string;
   product_code: string;
+  barcode: string | null;
   name: string;
   description: string;
   cost_price: number;
@@ -52,6 +55,7 @@ function mapProduct(row: ProductRow): ProductRecord {
   return {
     id: row.id,
     productCode: row.product_code,
+    barcode: row.barcode ?? "",
     name: row.name,
     description: row.description,
     costPrice: row.cost_price,
@@ -84,9 +88,11 @@ export function listProducts(search = ""): ProductRecord[] {
             OR category LIKE ?
             OR brand LIKE ?
             OR model LIKE ?
+            OR barcode LIKE ?
           )
         ORDER BY created_at DESC
       `).all(
+        `%${query}%`,
         `%${query}%`,
         `%${query}%`,
         `%${query}%`,
@@ -119,10 +125,39 @@ export function createProduct(input: ProductInput): ProductRecord {
 
   const productCode = `PRD-${String(nextNumber.total + 1).padStart(5, "0")}`;
 
+  const requestedBarcode = input.barcode?.trim();
+
+  const findBarcode = db.prepare(`
+    SELECT 1
+    FROM products
+    WHERE barcode = ?
+  `);
+
+  let barcode: string;
+
+  if (requestedBarcode) {
+    const existingBarcode = findBarcode.get(requestedBarcode);
+
+    if (existingBarcode) {
+      throw new Error("This barcode is already assigned to another product.");
+    }
+
+    barcode = requestedBarcode;
+  } else {
+    let barcodeNumber = nextNumber.total + 1;
+
+    do {
+      barcode = `200${String(barcodeNumber).padStart(9, "0")}`;
+      barcodeNumber++;
+    } while (findBarcode.get(barcode));
+  }
+
+
   db.prepare(`
     INSERT INTO products (
       id,
       product_code,
+      barcode,
       name,
       description,
       cost_price,
@@ -133,10 +168,12 @@ export function createProduct(input: ProductInput): ProductRecord {
       model,
       photo_path
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
+
     id,
     productCode,
+    barcode,
     input.name.trim(),
     input.description.trim(),
     input.costPrice,
@@ -170,6 +207,26 @@ export function updateProduct(
   const hasBrand = Object.prototype.hasOwnProperty.call(input, "brand");
   const hasModel = Object.prototype.hasOwnProperty.call(input, "model");
   const hasPhotoPath = Object.prototype.hasOwnProperty.call(input, "photoPath");
+  const hasBarcode = Object.prototype.hasOwnProperty.call(input, "barcode");
+
+  const barcode = input.barcode?.trim();
+
+  if (hasBarcode && !barcode) {
+    throw new Error("Barcode is required.");
+  }
+
+  if (hasBarcode && barcode) {
+    const existingBarcode = db.prepare(`
+      SELECT 1
+      FROM products
+      WHERE barcode = ?
+        AND id <> ?
+    `).get(barcode, id);
+
+    if (existingBarcode) {
+      throw new Error("This barcode is already assigned to another product.");
+    }
+  }
 
   const result = db.prepare(`
     UPDATE products
@@ -179,6 +236,7 @@ export function updateProduct(
       cost_price = ?,
       selling_price = ?,
       stock_quantity = ?,
+      barcode = CASE WHEN ? THEN ? ELSE barcode END,
       category = CASE WHEN ? THEN ? ELSE category END,
       brand = CASE WHEN ? THEN ? ELSE brand END,
       model = CASE WHEN ? THEN ? ELSE model END,
@@ -192,6 +250,8 @@ export function updateProduct(
     input.costPrice,
     input.sellingPrice,
     input.stockQuantity,
+    hasBarcode ? 1 : 0,
+    barcode || null,
     hasCategory ? 1 : 0,
     input.category?.trim() || null,
     hasBrand ? 1 : 0,

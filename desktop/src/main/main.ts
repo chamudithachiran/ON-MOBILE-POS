@@ -1,4 +1,4 @@
-
+﻿
 import {
   app,
   BrowserWindow,
@@ -227,8 +227,11 @@ function isValidProductInput(
       (typeof input.category === "string" && input.category.length <= 100)) &&
     (input.brand === undefined ||
       (typeof input.brand === "string" && input.brand.length <= 100)) &&
-    (input.model === undefined ||
+        (input.model === undefined ||
       (typeof input.model === "string" && input.model.length <= 150)) &&
+        (input.barcode === undefined ||
+      (typeof input.barcode === "string" &&
+        input.barcode.trim().length <= 100)) &&
     input.photoPath === undefined
   );
 }
@@ -278,6 +281,7 @@ function isValidRepairAdvancePayment(
 
 // REPAIR BILL VALIDATION
 
+
 function isValidRepairBillInput(
   value: unknown
 ): value is RepairBillInput {
@@ -291,18 +295,46 @@ function isValidRepairBillInput(
     typeof input.repairId !== "string" ||
     input.repairId.trim().length === 0 ||
     input.repairId.length > 50 ||
-    typeof input.totalAmount !== "number" ||
-    !Number.isFinite(input.totalAmount) ||
-    input.totalAmount <= 0 ||
-    input.totalAmount > 1000000000 ||
+    typeof input.repairCharge !== "number" ||
+    !Number.isFinite(input.repairCharge) ||
+    input.repairCharge < 0 ||
+    input.repairCharge > 1000000000 ||
+    !Array.isArray(input.items) ||
     typeof input.initialPayment !== "number" ||
     !Number.isFinite(input.initialPayment) ||
     input.initialPayment < 0 ||
     typeof input.discountAmount !== "number" ||
     !Number.isFinite(input.discountAmount) ||
     input.discountAmount < 0 ||
-    input.discountAmount >= input.totalAmount ||
-    input.initialPayment > input.totalAmount - input.discountAmount
+    input.discountAmount > 1000000000
+  ) {
+    return false;
+  }
+
+  for (const item of input.items) {
+    if (
+      !item ||
+      typeof item !== "object"
+    ) {
+      return false;
+    }
+
+    const productItem = item as Record<string, unknown>;
+
+    if (
+      typeof productItem.productId !== "string" ||
+      productItem.productId.trim().length === 0 ||
+      productItem.productId.length > 50 ||
+      typeof productItem.quantity !== "number" ||
+      !Number.isSafeInteger(productItem.quantity) ||
+      productItem.quantity <= 0
+    ) {
+      return false;
+    }
+  }
+
+  if (
+    input.initialPayment > 1000000000
   ) {
     return false;
   }
@@ -324,6 +356,7 @@ function isValidRepairBillInput(
 
   return true;
 }
+
 
 // CUSTOMER BILL VALIDATION
 

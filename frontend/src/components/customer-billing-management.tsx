@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   ShoppingCart,
   Plus,
@@ -322,11 +322,13 @@ export default function CustomerBillingManagement({
 const [products, setProducts] = useState<ProductRecord[]>([]);
 const [bills, setBills] = useState<CustomerBillRecord[]>([]);
 const [cart, setCart] = useState<CartItem[]>([]);
+const cartRef = useRef<CartItem[]>([]);
 
 const [productPhotos, setProductPhotos] = useState<
   Record<string, string>
 >({});
 const [productSearch, setProductSearch] = useState("");
+const [barcodeInput, setBarcodeInput] = useState("");
 const [selectedCategory, setSelectedCategory] = useState("All");
 
   const [customerName, setCustomerName] = useState("");
@@ -497,7 +499,8 @@ const filteredProducts = useMemo(() => {
   function resetCreateForm() {
     setCustomerName("");
     setCustomerPhone("");
-    setCart([]);
+    cartRef.current = [];
+setCart([]);
     setSelectedProductId("");
     setSelectedQuantity("1");
     setDiscountAmount("0");
@@ -507,7 +510,10 @@ const filteredProducts = useMemo(() => {
     setShowCreateForm(false);
   }
 
-  function addProductToCart(productId: string = selectedProductId) {
+  function addProductToCart(
+  productId: string = selectedProductId,
+  requestedQuantity?: number
+) {
     setError("");
     setMessage("");
 
@@ -515,7 +521,7 @@ const filteredProducts = useMemo(() => {
   (item) => item.id === productId
 );
 
-    const quantity = Number(selectedQuantity);
+    const quantity = requestedQuantity ?? Number(selectedQuantity);
 
     if (!product) {
       setError("Please select a product.");
@@ -531,33 +537,52 @@ const filteredProducts = useMemo(() => {
     }
 
     const existingQuantity =
-      cart.find((item) => item.productId === product.id)?.quantity || 0;
+  cartRef.current.find((item) => item.productId === product.id)?.quantity || 0;
 
     if (existingQuantity + quantity > product.stockQuantity) {
       setError(`Only ${product.stockQuantity} units are available for ${product.name}.`);
       return;
     }
 
-    setCart((current) => {
-      const existing = current.find(
-        (item) => item.productId === product.id
-      );
+  const existing = cartRef.current.find(
+  (item) => item.productId === product.id
+);
 
-      if (existing) {
-        return current.map((item) =>
-          item.productId === product.id
-            ? { ...item, quantity: item.quantity + quantity }
-            : item
-        );
-      }
+const updatedCart = existing
+  ? cartRef.current.map((item) =>
+      item.productId === product.id
+        ? { ...item, quantity: item.quantity + quantity }
+        : item
+    )
+  : [...cartRef.current, { productId: product.id, quantity }];
 
-      return [...current, { productId: product.id, quantity }];
-    });
+cartRef.current = updatedCart;
+setCart(updatedCart);
 
     setSelectedProductId("");
     setSelectedQuantity("1");
   }
+function handleBarcodeScan(value: string) {
+  const barcode = value.trim();
 
+  if (!barcode) return;
+
+  setError("");
+  setMessage("");
+
+  const product = products.find(
+    (item) => item.barcode === barcode
+  );
+
+  if (!product) {
+    setError(`Barcode not found: ${barcode}`);
+    setBarcodeInput("");
+    return;
+  }
+
+  addProductToCart(product.id, 1);
+  setBarcodeInput("");
+}
   function updateCartQuantity(productId: string, value: string) {
     const quantity = Number(value);
     const product = products.find((item) => item.id === productId);
@@ -573,11 +598,12 @@ const filteredProducts = useMemo(() => {
 
     setError("");
 
-    setCart((current) =>
-      current.map((item) =>
-        item.productId === productId ? { ...item, quantity } : item
-      )
-    );
+   const updatedCart = cartRef.current.map((item) =>
+  item.productId === productId ? { ...item, quantity } : item
+);
+
+cartRef.current = updatedCart;
+setCart(updatedCart);
   }
 
   async function handleCreateBill(event: FormEvent<HTMLFormElement>) {
@@ -967,6 +993,22 @@ const filteredProducts = useMemo(() => {
   }}
 >
   <label>
+  <span style={labelStyle}>Scan Product Barcode</span>
+  <input
+    style={inputStyle}
+    value={barcodeInput}
+    onChange={(event) => setBarcodeInput(event.target.value)}
+    onKeyDown={(event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        handleBarcodeScan(barcodeInput);
+      }
+    }}
+    placeholder="Scan barcode here and press Enter..."
+    autoComplete="off"
+  />
+</label>
+  <label>
     <span style={labelStyle}>Search Products</span>
     <input
       style={inputStyle}
@@ -1197,14 +1239,14 @@ const filteredProducts = useMemo(() => {
                           <td>
                             <button
                               type="button"
-                              onClick={() =>
-                                setCart((current) =>
-                                  current.filter(
-                                    (cartItem) =>
-                                      cartItem.productId !== item.productId
-                                  )
-                                )
-                              }
+ onClick={() => {
+  const updatedCart = cartRef.current.filter(
+    (cartItem) => cartItem.productId !== item.productId
+  );
+
+  cartRef.current = updatedCart;
+  setCart(updatedCart);
+}}
                               title="Remove item"
                               style={{
                                 border: "1px solid #dce2ea",
