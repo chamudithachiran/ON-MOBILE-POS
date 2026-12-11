@@ -71,12 +71,6 @@ function printCustomerBill(bill: CustomerBillRecord) {
     return;
   }
 
-  const printedAt = new Date().toLocaleString("en-LK", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "Asia/Colombo",
-  });
-
   const logoUrl = new URL("/on-mobile-logo.webp", window.location.href).href;
 
   const itemsHtml = bill.items
@@ -84,10 +78,10 @@ function printCustomerBill(bill: CustomerBillRecord) {
       (item) => `
         <tr>
           <td>
-            <strong>${escapeHtml(item.productName)}</strong>
-            <small>${escapeHtml(item.productCode)}</small>
+            <strong>${escapeHtml(item.productName)}</strong><br />
+            <span class="muted">${escapeHtml(item.productCode)}</span>
           </td>
-          <td class="amount">${item.quantity}</td>
+          <td>${item.quantity}</td>
           <td class="amount">${escapeHtml(formatCurrency(item.lineTotal))}</td>
         </tr>
       `
@@ -99,13 +93,16 @@ function printCustomerBill(bill: CustomerBillRecord) {
         .map(
           (payment) => `
             <tr>
+              <td>${escapeHtml(new Date(payment.createdAt).toLocaleDateString("en-LK", { dateStyle: "medium" }))}</td>
               <td>${escapeHtml(paymentLabels[payment.paymentMethod])}</td>
               <td class="amount">${escapeHtml(formatCurrency(payment.amount))}</td>
+              <td class="amount">${escapeHtml(formatCurrency(payment.receivedAmount))}</td>
+              <td class="amount">${escapeHtml(formatCurrency(payment.changeAmount))}</td>
             </tr>
           `
         )
         .join("")
-    : `<tr><td colspan="2">No payments recorded.</td></tr>`;
+    : `<tr><td colspan="5">No payments recorded.</td></tr>`;
 
   printWindow.document.open();
   printWindow.document.write(`
@@ -129,23 +126,20 @@ function printCustomerBill(bill: CustomerBillRecord) {
             line-height: 1.45;
           }
 
-          .shop-logo { display: block; width: 22mm; max-width: 100%; height: auto; margin: 0 auto 5px; object-fit: contain; transform: translateX(2mm); }
+          .shop-logo {
+            display: block;
+            width: 22mm;
+            max-width: 100%;
+            height: auto;
+            margin: 0 auto 5px;
+            object-fit: contain;
+            transform: translateX(2mm);
+          }
+
           .header {
             text-align: center;
             border-bottom: 1px dashed #555;
             padding-bottom: 10px;
-          }
-
-          .shop-name {
-            font-size: 23px;
-            font-weight: 800;
-            letter-spacing: 2px;
-          }
-
-          .phone {
-            font-size: 13px;
-            font-weight: bold;
-            margin-top: 3px;
           }
 
           h1 {
@@ -193,9 +187,7 @@ function printCustomerBill(bill: CustomerBillRecord) {
             vertical-align: top;
           }
 
-          th {
-            border-bottom: 1px solid #555;
-          }
+          th { border-bottom: 1px solid #555; }
 
           td small {
             display: block;
@@ -237,6 +229,12 @@ function printCustomerBill(bill: CustomerBillRecord) {
             font-size: 11px;
           }
 
+          .phone {
+            font-size: 13px;
+            font-weight: bold;
+            margin-top: 3px;
+          }
+
           @media print {
             body { width: 72mm; padding: 0; }
           }
@@ -245,14 +243,12 @@ function printCustomerBill(bill: CustomerBillRecord) {
       <body>
         <div class="header">
           <img class="shop-logo" src="${escapeHtml(logoUrl)}" alt="ON MOBILE" />
-          <div class="phone">077 253 1368</div>
+
           <h1>CUSTOMER BILL</h1>
-          <div class="muted">Sales Invoice</div>
 
           <div class="bill-info">
             <div><span>Bill No:</span><strong>${escapeHtml(bill.billNumber)}</strong></div>
             <div><span>Bill Date:</span><span>${escapeHtml(formatDate(bill.createdAt))}</span></div>
-            <div><span>Printed:</span><span>${escapeHtml(printedAt)}</span></div>
           </div>
         </div>
 
@@ -271,39 +267,54 @@ function printCustomerBill(bill: CustomerBillRecord) {
           <thead>
             <tr>
               <th>Product</th>
-              <th class="amount">Qty</th>
-              <th class="amount">Amount</th>
+              <th>Qty</th>
+              <th class="amount">Total</th>
             </tr>
           </thead>
           <tbody>${itemsHtml}</tbody>
         </table>
 
-        <div class="summary">
-          <div><span>Subtotal</span><strong>${escapeHtml(formatCurrency(bill.subtotal))}</strong></div>
-          ${
-            bill.discountAmount > 0
-              ? `<div><span>Discount</span><strong>${escapeHtml(formatCurrency(bill.discountAmount))}</strong></div>`
-              : ""
-          }
-          <div><span>Total</span><strong>${escapeHtml(formatCurrency(bill.totalAmount))}</strong></div>
-          <div><span>Paid</span><strong>${escapeHtml(formatCurrency(bill.paidAmount))}</strong></div>
-          <div class="balance"><span>Balance Due</span><strong>${escapeHtml(formatCurrency(bill.balanceDue))}</strong></div>
-        </div>
-
         <h2>Payment History</h2>
         <table>
           <thead>
             <tr>
+              <th>Date</th>
               <th>Method</th>
-              <th class="amount">Amount</th>
+              <th class="amount">Applied</th>
+              <th class="amount">Received</th>
+              <th class="amount">Change</th>
             </tr>
           </thead>
           <tbody>${paymentsHtml}</tbody>
         </table>
 
+        <div class="summary">
+          <div>
+            <span>Subtotal</span>
+            <strong>${escapeHtml(formatCurrency(bill.subtotal))}</strong>
+          </div>
+          ${
+            bill.discountAmount > 0
+              ? `<div><span>Discount</span><strong>${escapeHtml(formatCurrency(bill.discountAmount))}</strong></div>`
+              : ""
+          }
+          <div>
+            <span>Total</span>
+            <strong>${escapeHtml(formatCurrency(bill.totalAmount))}</strong>
+          </div>
+          <div>
+            <span>Paid Amount</span>
+            <strong>${escapeHtml(formatCurrency(bill.paidAmount))}</strong>
+          </div>
+          <div class="balance">
+            <span>Balance Due</span>
+            <strong>${escapeHtml(formatCurrency(bill.balanceDue))}</strong>
+          </div>
+        </div>
+
         <div class="footer">
           <strong>Thank You!</strong>
-          <div class="muted">Thank you for your business.</div>
+          <div>Dissnayaka welda sala, 49 post, arawaththa mahiyanganaya</div>
           <div class="phone">077 253 1368</div>
         </div>
       </body>
@@ -642,7 +653,7 @@ setCart(updatedCart);
     if (
       !Number.isFinite(initialPaid) ||
       initialPaid < 0 ||
-      initialPaid > totalAmount
+      (paymentMethod !== "CASH" && initialPaid > totalAmount)
     ) {
       setError("Initial payment cannot exceed the bill total.");
       return;
@@ -724,7 +735,7 @@ setCart(updatedCart);
       return;
     }
 
-    if (amount > paymentBill.balanceDue) {
+    if (additionalPaymentMethod !== "CASH" && amount > paymentBill.balanceDue) {
       setError("Payment cannot exceed the remaining balance.");
       return;
     }
@@ -1319,7 +1330,7 @@ setCart(updatedCart);
                   style={inputStyle}
                   type="number"
                   min="0"
-                  max={Math.max(0, totalAmount)}
+                  max={paymentMethod === "CASH" ? undefined : Math.max(0, totalAmount)}
                   step="0.01"
                   value={initialPayment}
                   onChange={(event) => setInitialPayment(event.target.value)}
@@ -1525,7 +1536,7 @@ setCart(updatedCart);
                   style={inputStyle}
                   type="number"
                   min="0.01"
-                  max={paymentBill.balanceDue}
+                  max={additionalPaymentMethod === "CASH" ? undefined : paymentBill.balanceDue}
                   step="0.01"
                   value={paymentAmount}
                   onChange={(event) => setPaymentAmount(event.target.value)}
@@ -1629,6 +1640,8 @@ setCart(updatedCart);
   <th>Discount</th>
   <th>Total</th>
   <th>Paid</th>
+  <th>Amount Received</th>
+  <th>Change Given</th>
   <th>Balance</th>
   <th>Status</th>
   <th>Actions</th>
@@ -1667,6 +1680,13 @@ setCart(updatedCart);
 
                     <td style={{ whiteSpace: "nowrap" }}>
                       {formatCurrency(bill.paidAmount)}
+                    </td>
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      {formatCurrency(bill.payments.reduce((total, payment) => total + payment.receivedAmount, 0))}
+                    </td>
+
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      {formatCurrency(bill.payments.reduce((total, payment) => total + payment.changeAmount, 0))}
                     </td>
 
                     <td
@@ -1914,7 +1934,9 @@ setCart(updatedCart);
                     <th>Date</th>
                     <th>Payment Method</th>
                     <th>Received By</th>
-                    <th>Amount</th>
+                    <th>Applied</th>
+                    <th>Received</th>
+                    <th>Change</th>
                   </tr>
                 </thead>
 
@@ -1939,6 +1961,8 @@ setCart(updatedCart);
                       <td style={{ fontWeight: 650, whiteSpace: "nowrap" }}>
                         {formatCurrency(payment.amount)}
                       </td>
+                      <td>{formatCurrency(payment.receivedAmount)}</td>
+                      <td>{formatCurrency(payment.changeAmount)}</td>
                     </tr>
                   ))}
                 </tbody>

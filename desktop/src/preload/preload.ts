@@ -159,10 +159,13 @@ contextBridge.exposeInMainWorld("desktop", {
 
     create: (input: {
       repairId: string;
-      repairCharge: number;
       items: {
         productId: string;
         quantity: number;
+      }[];
+     parts: {
+        productName: string;
+        unitPrice: number;
       }[];
       discountAmount: number;
       initialPayment: number;

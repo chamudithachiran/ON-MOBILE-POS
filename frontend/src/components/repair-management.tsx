@@ -160,7 +160,7 @@ export default function RepairManagement({
     }
 
     if (!Number.isFinite(form.estimatedCost) || form.estimatedCost < 0) {
-      setError("Please enter a valid estimated cost.");
+      setError("Please enter a valid repair charge.");
       return;
     }
 
@@ -456,7 +456,7 @@ export default function RepairManagement({
               </label>
 
               <label>
-                <span style={labelStyle}>Estimated Cost (LKR)</span>
+                <span style={labelStyle}>Repair Charge (LKR)</span>
                 <input
                   style={inputStyle}
                   type="number"
@@ -582,7 +582,7 @@ export default function RepairManagement({
                   <th>Repair ID</th>
                   <th>Customer</th>
                   <th>Device / Issue</th>
-                  <th>Estimated Cost</th>
+                  <th>Repair Charge</th>
                   <th>Status</th>
                   <th>Action</th>
                 </tr>

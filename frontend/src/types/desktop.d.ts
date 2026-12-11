@@ -1,4 +1,4 @@
-﻿
+
 export {};
 
 declare global {
@@ -85,6 +85,8 @@ declare global {
   interface CustomerBillPayment {
   id: string;
   amount: number;
+  receivedAmount: number;
+  changeAmount: number;
   paymentMethod: CustomerPaymentMethod;
   receivedByUserId: string;
   receivedByUsername: string | null;
@@ -125,6 +127,8 @@ declare global {
  interface RepairBillPayment {
   id: string;
   amount: number;
+  receivedAmount: number;
+  changeAmount: number;
   paymentMethod: PaymentMethod;
   receivedByUserId: string;
   receivedByUsername: string | null;
@@ -141,6 +145,18 @@ interface RepairBillItem {
     lineTotal: number;
   }
 
+  interface RepairBillPart {
+  id: string;
+  partType: "STOCK" | "EXTERNAL";
+  productId: string | null;
+  productCode: string;
+  productName: string;
+  costPrice?: number;
+  unitPrice: number;
+  quantity: number;
+  lineTotal: number;
+}
+
   interface RepairBillRecord {
     id: string;
     billNumber: string;
@@ -150,6 +166,7 @@ interface RepairBillItem {
     totalAmount: number;
     discountAmount: number;
     items: RepairBillItem[];
+    parts: RepairBillPart[];
     paidAmount: number;
     balanceDue: number;
     paymentStatus: RepairPaymentStatus;
@@ -166,10 +183,13 @@ interface RepairBillItem {
 
   interface RepairBillInput {
     repairId: string;
-    repairCharge: number;
     items: {
       productId: string;
       quantity: number;
+    }[];
+    parts: {
+      productName: string;
+      unitPrice: number;
     }[];
     discountAmount: number;
     initialPayment: number;
@@ -353,6 +373,7 @@ dashboard: {
           customerPhone: string;
           device: string;
           issue: string;
+          estimatedCost: number;
           status: DashboardRepairStatus;
           createdAt: string;
           updatedAt: string;

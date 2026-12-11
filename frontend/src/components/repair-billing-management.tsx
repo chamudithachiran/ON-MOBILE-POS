@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -20,6 +20,7 @@ type RepairRecord = {
   customerPhone: string;
   device: string;
   issue: string;
+  estimatedCost: number;
   status:
     | "RECEIVED"
     | "REPAIRING"
@@ -32,6 +33,11 @@ type RepairCartItem = {
   productId: string;
   quantity: number;
 };
+type ReplacementPartCartItem = {
+  productName: string;
+  unitPrice: number;
+};
+
 const statusLabels: Record<RepairRecord["status"], string> = {
   RECEIVED: "Received",
   REPAIRING: "Repairing",
@@ -55,7 +61,6 @@ const paymentStatusLabels: Record<RepairPaymentStatus, string> = {
 const emptyBillForm = {
   repairId: "",
   totalAmount: "",
-  repairCharge: "",
   discountAmount: "0",
   initialPayment: "0",
   paymentMethod: "CASH" as PaymentMethod,
@@ -108,11 +113,6 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
     return;
   }
 
-  const printedAt = new Date().toLocaleString("en-LK", {
-    dateStyle: "medium",
-    timeStyle: "short",
-    timeZone: "Asia/Colombo",
-  });
 
   const logoUrl = new URL("/on-mobile-logo.webp", window.location.href).href;
 
@@ -121,22 +121,24 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
         .map(
           (payment) => `
             <tr>
+              <td>${escapeHtml(new Date(payment.createdAt).toLocaleDateString("en-LK", { dateStyle: "medium" }))}</td>
               <td>${escapeHtml(paymentLabels[payment.paymentMethod])}</td>
               <td class="amount">${escapeHtml(formatCurrency(payment.amount))}</td>
+              <td class="amount">${escapeHtml(formatCurrency(payment.receivedAmount))}</td>
+              <td class="amount">${escapeHtml(formatCurrency(payment.changeAmount))}</td>
             </tr>
           `
         )
         .join("")
-    : `<tr><td colspan="2">No payments recorded.</td></tr>`;
+    : `<tr><td colspan="5">No payments recorded.</td></tr>`;
 
   const itemsSubtotal = bill.items.reduce(
     (total, item) => total + item.lineTotal,
     0
   );
 
-  const productItemsHtml = bill.items.length
-    ? `
-      <h2>Spare Parts / Accessories</h2>
+  const productItemsHtml = `
+      <h2>Items</h2>
       <table>
         <thead>
           <tr>
@@ -146,12 +148,17 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
           </tr>
         </thead>
         <tbody>
+          <tr>
+            <td>Repair Service Charge</td>
+            <td>1</td>
+            <td class="amount">${escapeHtml(formatCurrency(bill.repairCharge))}</td>
+          </tr>
           ${bill.items
             .map(
               (item) => `
                 <tr>
                   <td>${escapeHtml(item.productName)}<br />
-                    <span class="muted">${escapeHtml(item.productCode)} · ${escapeHtml(formatCurrency(item.unitPrice))} each</span>
+                    <span class="muted">${escapeHtml(item.productCode)} Ã‚Â· ${escapeHtml(formatCurrency(item.unitPrice))} each</span>
                   </td>
                   <td>${item.quantity}</td>
                   <td class="amount">${escapeHtml(formatCurrency(item.lineTotal))}</td>
@@ -161,9 +168,40 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
             .join("")}
         </tbody>
       </table>
+    `;
+
+  const partsSubtotal = bill.parts.reduce(
+    (total, part) => total + part.lineTotal,
+    0
+  );
+
+  const replacementPartsHtml = bill.parts.length
+    ? `
+      <h2>Replacement Items</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th class="amount">Price</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${bill.parts
+            .map(
+              (part) => `
+                <tr>
+                  <td>${escapeHtml(part.productName)}</td>
+                  <td class="amount">
+                    ${escapeHtml(formatCurrency(part.lineTotal))}
+                  </td>
+                </tr>
+              `
+            )
+            .join("")}
+        </tbody>
+      </table>
     `
     : "";
-
 
   printWindow.document.open();
   printWindow.document.write(`
@@ -282,6 +320,23 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
             font-size: 13px;
           }
 
+          .terms {
+            margin-top: 14px;
+            padding-top: 8px;
+            border-top: 1px dashed #888;
+            font-size: 10px;
+            line-height: 1.4;
+          }
+
+          .terms ol {
+            margin: 5px 0 0;
+            padding-left: 18px;
+          }
+
+          .terms li {
+            margin-bottom: 3px;
+          }
+
           .footer {
             margin-top: 16px;
             padding-top: 9px;
@@ -298,14 +353,12 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
       <body>
         <div class="header">
           <img class="shop-logo" src="${escapeHtml(logoUrl)}" alt="ON MOBILE" />
-          <div class="phone">077 253 1368</div>
+
           <h1>REPAIR BILL</h1>
-          <div class="muted">Repair Billing Statement</div>
 
           <div class="bill-info">
             <div><span>Bill No:</span><strong>${escapeHtml(bill.billNumber)}</strong></div>
             <div><span>Bill Date:</span><span>${escapeHtml(formatDate(bill.createdAt))}</span></div>
-            <div><span>Printed:</span><span>${escapeHtml(printedAt)}</span></div>
           </div>
         </div>
 
@@ -313,20 +366,21 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
           <strong>Repair Details</strong><br />
           Customer: ${escapeHtml(bill.customerName)}<br />
           Phone: ${escapeHtml(bill.customerPhone)}<br />
-          Repair ID: ${escapeHtml(bill.repairId)}<br />
           Device: ${escapeHtml(bill.device)}<br />
           Issue: ${escapeHtml(bill.issue)}<br />
-          Repair Status: ${escapeHtml(statusLabels[bill.repairStatus])}
         </div>
-
-                ${productItemsHtml}
+        ${productItemsHtml}
+        ${replacementPartsHtml}
 
         <h2>Payment History</h2>
         <table>
           <thead>
             <tr>
+              <th>Date</th>
               <th>Method</th>
-              <th class="amount">Amount</th>
+              <th class="amount">Applied</th>
+              <th class="amount">Received</th>
+              <th class="amount">Change</th>
             </tr>
           </thead>
           <tbody>${paymentsHtml}</tbody>
@@ -334,16 +388,22 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
 
 
         <div class="summary">
-          <div>
-            <span>Repair Charge</span>
-            <strong>${escapeHtml(formatCurrency(bill.repairCharge))}</strong>
-          </div>
           ${
             bill.items.length > 0
               ? `
                 <div>
                   <span>Product Items Subtotal</span>
                   <strong>${escapeHtml(formatCurrency(itemsSubtotal))}</strong>
+                </div>
+              `
+                       : ""
+          }
+          ${
+            bill.parts.length > 0
+              ? `
+                <div>
+                  <span>Replacement Parts Subtotal</span>
+                  <strong>${escapeHtml(formatCurrency(partsSubtotal))}</strong>
                 </div>
               `
               : ""
@@ -353,11 +413,11 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
             <strong>${escapeHtml(formatCurrency(bill.grossTotal))}</strong>
           </div>
           ${
-            bill.discountAmount > 0
+            bill.grossTotal - bill.totalAmount > 0
               ? `
                 <div>
                   <span>Discount</span>
-                  <strong>${escapeHtml(formatCurrency(bill.discountAmount))}</strong>
+                  <strong>${escapeHtml(formatCurrency(bill.grossTotal - bill.totalAmount))}</strong>
                 </div>
               `
               : ""
@@ -377,9 +437,21 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
         </div>
 
 
+        <div class="terms">
+          <strong>WARRANTY &amp; TERMS</strong>
+          <ol>
+            <li>Replaced parts carry a 30-day warranty, unless otherwise stated.</li>
+            <li>Warranty covers manufacturing defects only.</li>
+            <li>Physical damage, liquid damage and misuse are not covered.</li>
+            <li>Unauthorized repairs or tampering will void the warranty.</li>
+            <li>Please keep this bill for warranty claims.</li>
+            <li>Customer is responsible for backing up personal data before repair.</li>
+          </ol>
+        </div>
+
         <div class="footer">
           <strong>Thank You!</strong>
-          <div class="muted">Thank you for your business.</div>
+          <div>Dissnayaka welda sala, 49 post, arawaththa mahiyanganaya</div>
           <div class="phone">077 253 1368</div>
         </div>
       </body>
@@ -401,7 +473,9 @@ const [products, setProducts] = useState<ProductRecord[]>([]);
 const [barcodeInput, setBarcodeInput] = useState("");
 const [selectedProductId, setSelectedProductId] = useState("");
 const [repairCart, setRepairCart] = useState<RepairCartItem[]>([]);
-const repairCartRef = useRef<RepairCartItem[]>([]);
+const [partsCart, setPartsCart] = useState<ReplacementPartCartItem[]>([]);
+const [externalPartName, setExternalPartName] = useState("");
+const [externalPartSellingPrice, setExternalPartSellingPrice] = useState("");const repairCartRef = useRef<RepairCartItem[]>([]);
 
   const [form, setForm] = useState(emptyBillForm);
   const [paymentAmount, setPaymentAmount] = useState("");
@@ -557,6 +631,11 @@ const repairCartRef = useRef<RepairCartItem[]>([]);
       }, 0),
     [repairCart, products]
   );
+    const replacementPartsSubtotal = useMemo(
+    () =>
+      partsCart.reduce((total, part) => total + part.unitPrice, 0),
+    [partsCart]
+  );
   const filteredBills = useMemo(() => {
     const query = search.trim().toLowerCase();
 
@@ -579,6 +658,9 @@ const repairCartRef = useRef<RepairCartItem[]>([]);
     setShowCreateForm(false);
     repairCartRef.current = [];
 setRepairCart([]);
+setPartsCart([]);
+setExternalPartName("");
+setExternalPartSellingPrice("");
 setBarcodeInput("");
 setSelectedProductId("");
     setForm(emptyBillForm);
@@ -588,6 +670,9 @@ setSelectedProductId("");
     setForm(emptyBillForm);
     repairCartRef.current = [];
 setRepairCart([]);
+setPartsCart([]);
+setExternalPartName("");
+setExternalPartSellingPrice("");
 setBarcodeInput("");
 setSelectedProductId("");
     setError("");
@@ -663,12 +748,44 @@ setRepairCart(updatedCart);
   setSelectedProductId("");
 }
 
+  function addReplacementPartToCart() {
+    setError("");
+    setMessage("");
+
+    const productName = externalPartName.trim();
+    const unitPrice = Number(externalPartSellingPrice);
+
+    if (!productName || productName.length > 150) {
+      setError("Please enter a valid replacement item name.");
+      return;
+    }
+
+    if (
+      !Number.isFinite(unitPrice) ||
+      unitPrice < 0 ||
+      unitPrice > 1000000000
+    ) {
+      setError("Please enter a valid replacement item price.");
+      return;
+    }
+
+    setPartsCart((current) => [
+      ...current,
+      { productName, unitPrice },
+    ]);
+
+    setExternalPartName("");
+    setExternalPartSellingPrice("");
+  }
   async function handleCreateBill(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    const repairCharge = Number(form.repairCharge);
+    const repairCharge = Number(selectedRepair?.estimatedCost ?? 0);
     const discountAmount = Number(form.discountAmount);
-    const grossTotal = repairCharge + repairProductSubtotal;
+    const grossTotal =
+  repairCharge +
+  repairProductSubtotal +
+  replacementPartsSubtotal;
     const discountedTotal = grossTotal - discountAmount;
     const initialPayment = Number(form.initialPayment);
 
@@ -676,7 +793,10 @@ setRepairCart(updatedCart);
       setError("Please select a repair record.");
       return;
     }
-
+        if (!selectedRepair) {
+      setError("Selected repair record was not found.");
+      return;
+    }
     if (
       !Number.isFinite(repairCharge) ||
       repairCharge < 0 ||
@@ -694,7 +814,7 @@ setRepairCart(updatedCart);
       return;
     }
 
-    if (initialPayment > discountedTotal) {
+    if (form.paymentMethod !== "CASH" && initialPayment > discountedTotal) {
       setError("Advance payment cannot exceed the total charge.");
       return;
     }
@@ -711,13 +831,13 @@ setRepairCart(updatedCart);
       setError("");
       setMessage("");
 
-      const result = await api.create({
+           const result = await api.create({
         repairId: form.repairId,
-        repairCharge,
         items: repairCart.map((item) => ({
           productId: item.productId,
           quantity: item.quantity,
         })),
+        parts: partsCart,
         discountAmount,
         initialPayment,
         paymentMethod: form.paymentMethod,
@@ -770,7 +890,7 @@ setRepairCart(updatedCart);
       return;
     }
 
-    if (amount > selectedBill.balanceDue) {
+    if (paymentMethod !== "CASH" && amount > selectedBill.balanceDue) {
       setError("Payment cannot exceed the remaining balance.");
       return;
     }
@@ -1188,7 +1308,7 @@ setRepairCart(updatedCart);
                       </div>
 
                       <div>
-                        <div style={{ color: "#8792a2" }}>Repair Status</div>
+                        <div style={{ color: "#8792a2" }}>Labour / Repair Service Charge</div>
                         <strong>{statusLabels[selectedRepair.status]}</strong>
                       </div>
 
@@ -1283,7 +1403,7 @@ setRepairCart(updatedCart);
           <div>
             <strong>{product.name}</strong>
             <div style={{ fontSize: 12, color: "#8792a2" }}>
-              {formatCurrency(product.sellingPrice)} × {item.quantity}
+              {formatCurrency(product.sellingPrice)} Ãƒâ€” {item.quantity}
             </div>
           </div>
 
@@ -1318,20 +1438,138 @@ setRepairCart(updatedCart);
     })}
   </div>
 )}
+              <div
+                style={{
+                  gridColumn: "1 / -1",
+                  padding: 14,
+                  border: "1px solid #dbe3ec",
+                  borderRadius: 8,
+                }}
+              >
+                <h4 style={{ marginBottom: 12 }}>
+                  Replacement Items
+                </h4>
 
-              <label>
-                <span style={labelStyle}>Repair Charge (LKR)</span>
-                <input
-                  style={inputStyle}
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={form.repairCharge}
-                  onChange={(event) =>
-                    setForm({ ...form, repairCharge: event.target.value })
-                  }
-                  placeholder="Enter repair charge"
-                />
+                <label>
+                  <span style={labelStyle}>Item Name</span>
+                  <input
+                    style={inputStyle}
+                    value={externalPartName}
+                    onChange={(event) =>
+                      setExternalPartName(event.target.value)
+                    }
+                    maxLength={150}
+                    placeholder="Enter item name"
+                  />
+                </label>
+
+                <label>
+                  <span style={labelStyle}>Selling Price (LKR)</span>
+                  <input
+                    style={inputStyle}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={externalPartSellingPrice}
+                    onChange={(event) =>
+                      setExternalPartSellingPrice(event.target.value)
+                    }
+                    placeholder="Enter selling price"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  className="primary-button"
+                  style={{ marginTop: 12 }}
+                  onClick={addReplacementPartToCart}
+                >
+                  <Plus size={15} />
+                  Add Replacement Item
+                </button>
+
+                {partsCart.length > 0 && (
+                  <div style={{ marginTop: 16 }}>
+                    <h4 style={{ marginBottom: 10 }}>
+                      Selected Replacement Items
+                    </h4>
+
+                    {partsCart.map((part, index) => (
+                      <div
+                        key={`replacement-${index}`}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 10,
+                          padding: "10px 0",
+                          borderBottom: "1px solid #e5eaf0",
+                        }}
+                      >
+                        <strong>{part.productName}</strong>
+
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 12,
+                          }}
+                        >
+                          <strong>{formatCurrency(part.unitPrice)}</strong>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPartsCart((current) =>
+                                current.filter((_, i) => i !== index)
+                              )
+                            }
+                            style={{
+                              border: "none",
+                              background: "transparent",
+                              color: "#dc2626",
+                              cursor: "pointer",
+                            }}
+                            aria-label={`Remove ${part.productName}`}
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        marginTop: 12,
+                      }}
+                    >
+                      <strong>Replacement Items Subtotal</strong>
+                      <strong>
+                        {formatCurrency(replacementPartsSubtotal)}
+                      </strong>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+                          <label>
+                <span style={labelStyle}>
+                  Repair Charge (LKR)
+                </span>
+                <div
+                  style={{
+                    ...inputStyle,
+                    background: "#f3f4f6",
+                    display: "flex",
+                    alignItems: "center",
+                  }}
+                >
+                  {selectedRepair
+                    ? formatCurrency(selectedRepair.estimatedCost)
+                    : "Select a repair"}
+                </div>
               </label>
 
 
@@ -1406,8 +1644,12 @@ setRepairCart(updatedCart);
                 </label>
               )}
 
-              {(Number(form.repairCharge) + repairProductSubtotal) > 0 &&
-  Number(form.initialPayment) >= 0 && (
+              {(
+                Number(selectedRepair?.estimatedCost ?? 0) +
+                repairProductSubtotal +
+                replacementPartsSubtotal
+              ) > 0 &&
+                Number(form.initialPayment) >= 0 && (
                   <div
                     style={{
                       gridColumn: "1 / -1",
@@ -1417,6 +1659,21 @@ setRepairCart(updatedCart);
                       fontSize: 13,
                     }}
                   >
+                                        {partsCart.length > 0 && (
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          gap: 10,
+                          marginBottom: 10,
+                        }}
+                      >
+                        <span>Replacement Parts Subtotal</span>
+                        <strong>
+                          {formatCurrency(replacementPartsSubtotal)}
+                        </strong>
+                      </div>
+                    )}
                     <div
                       style={{
                         display: "flex",
@@ -1429,16 +1686,17 @@ setRepairCart(updatedCart);
                         {formatCurrency(
                           Math.max(
                             0,
-                            Number(form.repairCharge) +
-  repairProductSubtotal -
-  Number(form.discountAmount) -
-  Number(form.initialPayment)
+                            Number(selectedRepair?.estimatedCost ?? 0) +
+                            repairProductSubtotal +
+                            replacementPartsSubtotal -
+                            Number(form.discountAmount) -
+                            Number(form.initialPayment)
                           )
                         )}
                       </strong>
                     </div>
                   </div>
-                )}
+                             )}
             </div>
 
             <div
@@ -1534,7 +1792,7 @@ setRepairCart(updatedCart);
                 gap: 10,
               }}
             >
-                          <div
+              <div
               style={{
                 display: "flex",
                 justifyContent: "space-between",
@@ -1542,7 +1800,7 @@ setRepairCart(updatedCart);
                 marginBottom: 7,
               }}
             >
-              <span>Repair Charge</span>
+              <span>Labour / Repair Service Charge</span>
               <strong>{formatCurrency(selectedBill.repairCharge)}</strong>
             </div>
 
@@ -1622,7 +1880,7 @@ setRepairCart(updatedCart);
                   style={inputStyle}
                   type="number"
                   min="0.01"
-                  max={selectedBill.balanceDue}
+                  max={paymentMethod === "CASH" ? undefined : selectedBill.balanceDue}
                   step="0.01"
                   value={paymentAmount}
                   onChange={(event) =>
@@ -1748,7 +2006,7 @@ setRepairCart(updatedCart);
                         {bill.customerName}
                       </div>
                       <div style={{ color: "#8792a2", fontSize: 11 }}>
-                        {bill.customerPhone} · {bill.device}
+                        {bill.customerPhone} Ã‚Â· {bill.device}
                       </div>
                     </td>
 
@@ -1923,7 +2181,7 @@ setRepairCart(updatedCart);
             <div>
               <h4>Payment History - {selectedBill.billNumber}</h4>
               <p>
-                {selectedBill.customerName} · {selectedBill.device}
+                {selectedBill.customerName} Ã‚Â· {selectedBill.device}
               </p>
             </div>
 
@@ -1942,7 +2200,7 @@ setRepairCart(updatedCart);
             </button>
           </div>
 
-                    <div
+            <div
             style={{
               display: "flex",
               gap: 18,
@@ -1951,8 +2209,8 @@ setRepairCart(updatedCart);
               fontSize: 12,
             }}
           >
-                       <div>
-              <div style={{ color: "#8792a2" }}>Repair Charge</div>
+            <div>
+              <div style={{ color: "#8792a2" }}>Labour / Repair Service Charge</div>
               <strong>{formatCurrency(selectedBill.repairCharge)}</strong>
             </div>
 
@@ -1969,7 +2227,21 @@ setRepairCart(updatedCart);
                 </strong>
               </div>
             )}
-
+            {selectedBill.parts.length > 0 && (
+              <div>
+                <div style={{ color: "#8792a2" }}>
+                  Replacement Parts Subtotal
+                </div>
+                <strong>
+                  {formatCurrency(
+                    selectedBill.parts.reduce(
+                      (total, part) => total + part.lineTotal,
+                      0
+                    )
+                  )}
+                </strong>
+              </div>
+            )}
             <div>
               <div style={{ color: "#8792a2" }}>Gross Total</div>
               <strong>{formatCurrency(selectedBill.grossTotal)}</strong>
@@ -2040,7 +2312,9 @@ setRepairCart(updatedCart);
                     <th>Date</th>
                     <th>Payment Method</th>
                     <th>Received By</th>
-                    <th>Amount</th>
+                    <th>Applied</th>
+                    <th>Received</th>
+                    <th>Change</th>
                   </tr>
                 </thead>
 
@@ -2060,6 +2334,8 @@ setRepairCart(updatedCart);
                       <td style={{ fontWeight: 650, whiteSpace: "nowrap" }}>
                         {formatCurrency(payment.amount)}
                       </td>
+                      <td>{formatCurrency(payment.receivedAmount)}</td>
+                      <td>{formatCurrency(payment.changeAmount)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -2071,3 +2347,5 @@ setRepairCart(updatedCart);
     </div>
   );
 }
+
+

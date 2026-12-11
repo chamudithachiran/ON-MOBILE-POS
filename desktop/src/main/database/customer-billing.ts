@@ -33,6 +33,8 @@ export type CustomerBillItem = {
 export type CustomerBillPayment = {
   id: string;
   amount: number;
+  receivedAmount: number;
+  changeAmount: number;
   paymentMethod: CustomerPaymentMethod;
   receivedByUserId: string;
   createdAt: string;
@@ -84,6 +86,8 @@ type ItemRow = {
 type PaymentRow = {
   id: string;
   amount: number;
+  received_amount: number;
+  change_amount: number;
   payment_method: CustomerPaymentMethod;
   received_by_user_id: string;
   received_by_username: string | null;
@@ -189,6 +193,8 @@ function getBillPayments(
   return rows.map((row) => ({
     id: row.id,
     amount: row.amount,
+    receivedAmount: row.received_amount,
+    changeAmount: row.change_amount,
     paymentMethod: row.payment_method,
     receivedByUserId: row.received_by_user_id,
     receivedByUsername: row.received_by_username,
@@ -404,7 +410,10 @@ WHERE id = ?
       throw new Error("Bill total must be greater than zero.");
     }
 
-    if (input.initialPayment > totalAmount) {
+    if (
+      input.paymentMethod !== "CASH" &&
+      input.initialPayment > totalAmount
+    ) {
       throw new Error("Initial payment cannot exceed the bill total.");
     }
 
@@ -487,19 +496,30 @@ WHERE id = ?
     }
 
     if (input.initialPayment > 0) {
+      const receivedAmount = input.initialPayment;
+      const appliedAmount =
+        input.paymentMethod === "CASH"
+          ? Math.min(receivedAmount, totalAmount)
+          : receivedAmount;
+      const changeAmount = Math.max(0, receivedAmount - appliedAmount);
+
       db.prepare(`
         INSERT INTO customer_bill_payments (
           id,
           bill_id,
           amount,
+          received_amount,
+          change_amount,
           payment_method,
           received_by_user_id
         )
-        VALUES (?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `).run(
         randomUUID(),
         billId,
-        input.initialPayment,
+        appliedAmount,
+        receivedAmount,
+        changeAmount,
         input.paymentMethod,
         userId
       );
@@ -560,23 +580,34 @@ export function addCustomerBillPayment(
       throw new Error("This bill has already been fully paid.");
     }
 
-    if (amount > balance + 0.000001) {
+    if (
+      paymentMethod !== "CASH" &&
+      amount > balance + 0.000001
+    ) {
       throw new Error("Payment cannot exceed the remaining balance.");
     }
+
+    const appliedAmount =
+      paymentMethod === "CASH" ? Math.min(amount, balance) : amount;
+    const changeAmount = Math.max(0, amount - appliedAmount);
 
     db.prepare(`
       INSERT INTO customer_bill_payments (
         id,
         bill_id,
         amount,
+        received_amount,
+        change_amount,
         payment_method,
         received_by_user_id
       )
-      VALUES (?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
       randomUUID(),
       billId,
+      appliedAmount,
       amount,
+      changeAmount,
       paymentMethod,
       userId
     );

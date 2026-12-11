@@ -1,4 +1,4 @@
-﻿
+
 import {
   app,
   BrowserWindow,
@@ -283,7 +283,8 @@ function isValidRepairAdvancePayment(
 
 
 function isValidRepairBillInput(
-  value: unknown
+  value: unknown,
+  isOwner: boolean
 ): value is RepairBillInput {
   if (!value || typeof value !== "object") {
     return false;
@@ -295,14 +296,13 @@ function isValidRepairBillInput(
     typeof input.repairId !== "string" ||
     input.repairId.trim().length === 0 ||
     input.repairId.length > 50 ||
-    typeof input.repairCharge !== "number" ||
-    !Number.isFinite(input.repairCharge) ||
-    input.repairCharge < 0 ||
-    input.repairCharge > 1000000000 ||
     !Array.isArray(input.items) ||
+    !Array.isArray(input.parts) ||
+    input.parts.length > 100 ||
     typeof input.initialPayment !== "number" ||
     !Number.isFinite(input.initialPayment) ||
     input.initialPayment < 0 ||
+    input.initialPayment > 1000000000 ||
     typeof input.discountAmount !== "number" ||
     !Number.isFinite(input.discountAmount) ||
     input.discountAmount < 0 ||
@@ -312,10 +312,7 @@ function isValidRepairBillInput(
   }
 
   for (const item of input.items) {
-    if (
-      !item ||
-      typeof item !== "object"
-    ) {
+    if (!item || typeof item !== "object") {
       return false;
     }
 
@@ -333,10 +330,24 @@ function isValidRepairBillInput(
     }
   }
 
-  if (
-    input.initialPayment > 1000000000
-  ) {
-    return false;
+  for (const part of input.parts) {
+    if (!part || typeof part !== "object") {
+      return false;
+    }
+
+    const replacementPart = part as Record<string, unknown>;
+
+    if (
+      typeof replacementPart.productName !== "string" ||
+      replacementPart.productName.trim().length === 0 ||
+      replacementPart.productName.trim().length > 150 ||
+      typeof replacementPart.unitPrice !== "number" ||
+      !Number.isFinite(replacementPart.unitPrice) ||
+      replacementPart.unitPrice < 0 ||
+      replacementPart.unitPrice > 1000000000
+    ) {
+      return false;
+    }
   }
 
   if (
@@ -356,7 +367,6 @@ function isValidRepairBillInput(
 
   return true;
 }
-
 
 // CUSTOMER BILL VALIDATION
 
@@ -883,13 +893,13 @@ function registerAuthHandlers() {
     assertAuthenticated(event);
 
     return listRepairs()
-      .filter((repair) => repair.status === "COMPLETED")
       .map((repair) => ({
         id: repair.id,
         customerName: repair.customerName,
         customerPhone: repair.customerPhone,
         device: repair.device,
         issue: repair.issue,
+        estimatedCost: repair.estimatedCost,
         status: repair.status,
         createdAt: repair.createdAt,
         updatedAt: repair.updatedAt,
@@ -957,46 +967,49 @@ function registerAuthHandlers() {
   );
 
   ipcMain.handle(
-    "repair-bills:create",
-    (event, input: unknown) => {
-      assertAuthenticated(event);
+  "repair-bills:create",
+  (event, input: unknown) => {
+    assertAuthenticated(event);
 
-      if (!isValidRepairBillInput(input)) {
-        return {
-          success: false,
-          message: "Please enter valid repair bill details.",
-        };
-      }
+    // මෙතැනට isOwner දාන්න
+    const isOwner = currentUser!.role === "OWNER";
 
-      try {
-        const isOwner = currentUser!.role === "OWNER";
-
-        const bill = createRepairBill(
-          input,
-          currentUser!.id,
-          isOwner
-        );
-
-        notifyDashboardUpdated();
-
-        return {
-          success: true,
-          bill,
-          message: "Repair bill created successfully.",
-        };
-      } catch (error) {
-        console.error("Create repair bill error:", error);
-
-        return {
-          success: false,
-          message:
-            error instanceof Error
-              ? error.message
-              : "Could not create repair bill.",
-        };
-      }
+    if (!isValidRepairBillInput(input, isOwner)) {
+      return {
+        success: false,
+        message: "Please enter valid repair bill details.",
+      };
     }
-  );
+
+    try {
+      // මෙතැන නැවත const isOwner දාන්න එපා
+
+      const bill = createRepairBill(
+        input,
+        currentUser!.id,
+        isOwner
+      );
+
+      notifyDashboardUpdated();
+
+      return {
+        success: true,
+        bill,
+        message: "Repair bill created successfully.",
+      };
+    } catch (error) {
+      console.error("Create repair bill error:", error);
+
+      return {
+        success: false,
+        message:
+          error instanceof Error
+            ? error.message
+            : "Could not create repair bill.",
+      };
+    }
+  }
+);
 
   ipcMain.handle(
     "repair-bills:add-payment",

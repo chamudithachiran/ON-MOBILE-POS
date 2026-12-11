@@ -1,4 +1,4 @@
-
+﻿
 import Database from "better-sqlite3";
 import { app } from "electron";
 import { mkdirSync } from "node:fs";
@@ -696,6 +696,156 @@ export function initializeDatabase(): Database.Database {
 
   if (!migration16Applied) {
     migration16();
+  }
+
+  // Migration 17: Repair Bill Replacement Parts.
+  const migration17 = database.transaction(() => {
+    database!.exec(`
+      CREATE TABLE IF NOT EXISTS repair_bill_parts (
+        id TEXT PRIMARY KEY,
+        bill_id TEXT NOT NULL,
+        part_type TEXT NOT NULL,
+        product_id TEXT,
+        product_code TEXT NOT NULL DEFAULT '',
+        product_name TEXT NOT NULL,
+        cost_price_at_sale REAL NOT NULL DEFAULT 0,
+        unit_price REAL NOT NULL,
+        quantity INTEGER NOT NULL,
+        line_total REAL NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+        FOREIGN KEY (bill_id)
+          REFERENCES repair_bills(id)
+          ON DELETE CASCADE,
+
+        FOREIGN KEY (product_id)
+          REFERENCES products(id)
+          ON DELETE RESTRICT,
+
+        CHECK (part_type IN ('STOCK', 'EXTERNAL')),
+        CHECK (
+          (part_type = 'STOCK' AND product_id IS NOT NULL)
+          OR
+          (part_type = 'EXTERNAL' AND product_id IS NULL)
+        ),
+        CHECK (cost_price_at_sale >= 0),
+        CHECK (unit_price >= 0),
+        CHECK (quantity > 0),
+        CHECK (line_total >= 0)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_repair_bill_parts_bill_id
+      ON repair_bill_parts(bill_id);
+    `);
+
+    database!
+      .prepare(`
+        INSERT OR IGNORE INTO schema_migrations (version)
+        VALUES (17)
+      `)
+      .run();
+  });
+
+  const migration17Applied = database
+    .prepare("SELECT 1 FROM schema_migrations WHERE version = 17")
+    .get();
+
+  if (!migration17Applied) {
+    migration17();
+  }
+  // Migration 18: Sequential Repair Bill Numbers.
+  const migration18 = database.transaction(() => {
+    const bills = database!
+      .prepare(`
+        SELECT id
+        FROM repair_bills
+        ORDER BY created_at ASC, id ASC
+      `)
+      .all() as { id: string }[];
+
+    const setTemporaryNumber = database!.prepare(`
+      UPDATE repair_bills
+      SET bill_number = ?
+      WHERE id = ?
+    `);
+
+    const setSequentialNumber = database!.prepare(`
+      UPDATE repair_bills
+      SET bill_number = ?
+      WHERE id = ?
+    `);
+
+    for (const bill of bills) {
+      setTemporaryNumber.run(`__RB_TMP__${bill.id}`, bill.id);
+    }
+
+    bills.forEach((bill, index) => {
+      const billNumber = `RB-${String(index + 1).padStart(4, "0")}`;
+      setSequentialNumber.run(billNumber, bill.id);
+    });
+
+    database!
+      .prepare(`
+        INSERT OR IGNORE INTO schema_migrations (version)
+        VALUES (18)
+      `)
+      .run();
+  });
+
+  const migration18Applied = database
+    .prepare("SELECT 1 FROM schema_migrations WHERE version = 18")
+    .get();
+
+  if (!migration18Applied) {
+    migration18();
+  }
+
+  // Migration 19: Store Received Amount and Change for Payments.
+  const migration19 = database.transaction(() => {
+    const addPaymentColumns = (
+      table: "customer_bill_payments" | "repair_bill_payments"
+    ) => {
+      const columns = database!
+        .prepare(`PRAGMA table_info(${table})`)
+        .all() as { name: string }[];
+
+      if (!columns.some((column) => column.name === "received_amount")) {
+        database!.exec(`
+          ALTER TABLE ${table}
+          ADD COLUMN received_amount REAL NOT NULL DEFAULT 0
+        `);
+
+        database!.exec(`
+          UPDATE ${table}
+          SET received_amount = amount
+        `);
+      }
+
+      if (!columns.some((column) => column.name === "change_amount")) {
+        database!.exec(`
+          ALTER TABLE ${table}
+          ADD COLUMN change_amount REAL NOT NULL DEFAULT 0
+        `);
+      }
+    };
+
+    addPaymentColumns("customer_bill_payments");
+    addPaymentColumns("repair_bill_payments");
+
+    database!
+      .prepare(`
+        INSERT OR IGNORE INTO schema_migrations (version)
+        VALUES (19)
+      `)
+      .run();
+  });
+
+  const migration19Applied = database
+    .prepare("SELECT 1 FROM schema_migrations WHERE version = 19")
+    .get();
+
+  if (!migration19Applied) {
+    migration19();
   }
 
   database.exec(`

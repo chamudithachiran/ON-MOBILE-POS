@@ -1,4 +1,4 @@
-﻿
+
 import { randomUUID } from "node:crypto";
 import { getDatabase } from "./database";
 
@@ -24,10 +24,27 @@ export type RepairBillItemRecord = {
   lineTotal: number;
 };
 
+export type RepairBillPartInput = {
+  productName: string;
+  unitPrice: number;
+};
+
+export type RepairBillPartRecord = {
+  id: string;
+  partType: "STOCK" | "EXTERNAL";
+  productId: string | null;
+  productCode: string;
+  productName: string;
+  costPrice?: number;
+  unitPrice: number;
+  quantity: number;
+  lineTotal: number;
+};
+
 export type RepairBillInput = {
   repairId: string;
-  repairCharge: number;
   items: RepairBillItemInput[];
+  parts: RepairBillPartInput[];
   discountAmount: number;
   initialPayment: number;
   paymentMethod?: PaymentMethod;
@@ -36,6 +53,8 @@ export type RepairBillInput = {
 export type RepairBillPayment = {
   id: string;
   amount: number;
+  receivedAmount: number;
+  changeAmount: number;
   paymentMethod: PaymentMethod;
   receivedByUserId: string;
   createdAt: string;
@@ -50,6 +69,7 @@ export type RepairBillRecord = {
   totalAmount: number;
   discountAmount: number;
   items: RepairBillItemRecord[];
+  parts: RepairBillPartRecord[];
   paidAmount: number;
   balanceDue: number;
   paymentStatus: "UNPAID" | "PARTIALLY_PAID" | "PAID";
@@ -91,6 +111,8 @@ type BillRow = {
 type PaymentRow = {
   id: string;
   amount: number;
+  received_amount: number;
+  change_amount: number;
   payment_method: PaymentMethod;
   received_by_user_id: string;
   received_by_username: string | null;
@@ -143,6 +165,8 @@ function getPayments(
   return rows.map((row) => ({
     id: row.id,
     amount: row.amount,
+    receivedAmount: row.received_amount,
+    changeAmount: row.change_amount,
     paymentMethod: row.payment_method,
     receivedByUserId: row.received_by_user_id,
     receivedByUsername: row.received_by_username,
@@ -168,26 +192,34 @@ function mapBill(
     paymentStatus = "PAID";
   }
 
-  const items = getRepairBillItems(row.id);
+ const items = getRepairBillItems(row.id);
+const parts = getRepairBillParts(row.id, isOwner);
 
-  const repairCharge = Number(row.repair_charge || 0);
-  const itemsSubtotal = items.reduce(
-    (total, item) => total + item.lineTotal,
-    0
-  );
+const repairCharge = Number(row.repair_charge || 0);
+
+const itemsSubtotal = items.reduce(
+  (total, item) => total + item.lineTotal,
+  0
+);
+
+const partsSubtotal = parts.reduce(
+  (total, part) => total + part.lineTotal,
+  0
+);
 
   return {
     id: row.id,
     billNumber: row.bill_number,
     repairId: row.repair_id,
     repairCharge,
-    grossTotal: repairCharge + itemsSubtotal,
+    grossTotal: repairCharge + itemsSubtotal + partsSubtotal,
     totalAmount: row.total_amount,
     discountAmount:
       isOwner || row.created_by_user_id === userId
         ? row.discount_amount
         : 0,
     items,
+    parts,
     paidAmount,
     balanceDue,
     paymentStatus,
@@ -244,6 +276,52 @@ function getRepairBillItems(
         lineTotal: item.line_total,
       };
     });
+}
+function getRepairBillParts(
+  billId: string,
+  isOwner: boolean
+): RepairBillPartRecord[] {
+  const rows = getDatabase()
+    .prepare(`
+      SELECT
+        id,
+        part_type,
+        product_id,
+        product_code,
+        product_name,
+        cost_price_at_sale,
+        unit_price,
+        quantity,
+        line_total
+      FROM repair_bill_parts
+      WHERE bill_id = ?
+      ORDER BY created_at ASC
+    `)
+    .all(billId) as {
+      id: string;
+      part_type: "STOCK" | "EXTERNAL";
+      product_id: string | null;
+      product_code: string;
+      product_name: string;
+      cost_price_at_sale: number;
+      unit_price: number;
+      quantity: number;
+      line_total: number;
+    }[];
+
+  return rows.map((part) => ({
+    id: part.id,
+    partType: part.part_type,
+    productId: part.product_id,
+    productCode: part.product_code,
+    productName: part.product_name,
+    ...(isOwner
+      ? { costPrice: part.cost_price_at_sale }
+      : {}),
+    unitPrice: part.unit_price,
+    quantity: part.quantity,
+    lineTotal: part.line_total,
+  }));
 }
 
 function getBillRow(billId: string): BillRow | undefined {
@@ -311,12 +389,29 @@ export function createRepairBill(
   userId: string,
   isOwner: boolean
 ): RepairBillRecord {
-  validateAmount(input.repairCharge, "repair charge");
   validateAmount(input.discountAmount, "discount amount");
   validateAmount(input.initialPayment, "initial payment");
 
   if (!Array.isArray(input.items)) {
     throw new Error("Invalid product items.");
+  }
+
+  if (!Array.isArray(input.parts) || input.parts.length > 100) {
+    throw new Error("Invalid replacement items.");
+  }
+
+  for (const part of input.parts) {
+    if (
+      !part ||
+      typeof part.productName !== "string" ||
+      !part.productName.trim() ||
+      part.productName.trim().length > 150 ||
+      !Number.isFinite(part.unitPrice) ||
+      part.unitPrice < 0 ||
+      part.unitPrice > 1000000000
+    ) {
+      throw new Error("Invalid replacement item.");
+    }
   }
 
   if (
@@ -338,17 +433,20 @@ export function createRepairBill(
   const db = getDatabase();
 
   const createBillTransaction = db.transaction(() => {
-    const repair = db
-      .prepare("SELECT id, status FROM repairs WHERE id = ?")
-      .get(input.repairId) as { id: string; status: string } | undefined;
+      const repair = db
+      .prepare("SELECT id, status, estimated_cost FROM repairs WHERE id = ?")
+      .get(input.repairId) as {
+        id: string;
+        status: string;
+        estimated_cost: number;
+      } | undefined;
 
     if (!repair) {
       throw new Error("Repair record not found.");
-    }
+        }
 
-    if (repair.status !== "COMPLETED") {
-      throw new Error("Only completed repairs can be billed.");
-    }
+    const repairCharge = Number(repair.estimated_cost || 0);
+    validateAmount(repairCharge, "repair estimated cost");
 
     const existingBill = db
       .prepare("SELECT id FROM repair_bills WHERE repair_id = ?")
@@ -445,7 +543,35 @@ export function createRepairBill(
       });
     }
 
-    const grossTotal = input.repairCharge + itemsSubtotal;
+        const selectedParts: {
+      partType: "EXTERNAL";
+      productId: null;
+      productCode: string;
+      productName: string;
+      costPrice: number;
+      unitPrice: number;
+      quantity: number;
+    }[] = input.parts.map((part) => ({
+      partType: "EXTERNAL",
+      productId: null,
+      productCode: "",
+      productName: part.productName.trim(),
+      costPrice: 0,
+      unitPrice: part.unitPrice,
+      quantity: 1,
+    }));
+
+    const partsSubtotal = selectedParts.reduce(
+      (total, part) => total + part.unitPrice,
+      0
+    );
+
+    if (!Number.isFinite(partsSubtotal)) {
+      throw new Error("Invalid replacement items total.");
+    }
+
+    const grossTotal =
+  repairCharge + itemsSubtotal + partsSubtotal;
 
     if (!Number.isFinite(grossTotal) || grossTotal <= 0) {
       throw new Error("Bill total must be greater than zero.");
@@ -459,12 +585,26 @@ export function createRepairBill(
 
     const totalAmount = grossTotal - discountAmount;
 
-    if (input.initialPayment > totalAmount) {
+    if (
+      input.paymentMethod !== "CASH" &&
+      input.initialPayment > totalAmount
+    ) {
       throw new Error("Advance payment cannot exceed the bill total.");
     }
 
     const billId = randomUUID();
-    const billNumber = `RB-${Date.now()}`;
+
+    const nextBillNumber = (
+      db.prepare(`
+        SELECT COALESCE(
+          MAX(CAST(SUBSTR(bill_number, 4) AS INTEGER)),
+          0
+        ) + 1 AS next_number
+        FROM repair_bills
+      `).get() as { next_number: number }
+    ).next_number;
+
+    const billNumber = `RB-${String(nextBillNumber).padStart(4, "0")}`;
 
     db.prepare(`
       INSERT INTO repair_bills (
@@ -481,7 +621,7 @@ export function createRepairBill(
       billId,
       billNumber,
       input.repairId,
-      input.repairCharge,
+      repairCharge,
       totalAmount,
       discountAmount,
       userId
@@ -501,6 +641,22 @@ export function createRepairBill(
       )
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
+
+    const insertPart = db.prepare(`
+  INSERT INTO repair_bill_parts (
+    id,
+    bill_id,
+    part_type,
+    product_id,
+    product_code,
+    product_name,
+    cost_price_at_sale,
+    unit_price,
+    quantity,
+    line_total
+  )
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`);
 
     const updateStock = db.prepare(`
       UPDATE products
@@ -540,20 +696,52 @@ export function createRepairBill(
       );
     }
 
+    for (const part of selectedParts) {
+      const lineTotal = part.unitPrice;
+
+      if (!Number.isFinite(lineTotal)) {
+        throw new Error("Invalid replacement item price.");
+      }
+
+      insertPart.run(
+        randomUUID(),
+        billId,
+        part.partType,
+        part.productId,
+        part.productCode,
+        part.productName,
+        part.costPrice,
+        part.unitPrice,
+        1,
+        lineTotal
+      );
+    }
+
     if (input.initialPayment > 0) {
+      const receivedAmount = input.initialPayment;
+      const appliedAmount =
+        input.paymentMethod === "CASH"
+          ? Math.min(receivedAmount, totalAmount)
+          : receivedAmount;
+      const changeAmount = Math.max(0, receivedAmount - appliedAmount);
+
       db.prepare(`
         INSERT INTO repair_bill_payments (
           id,
           bill_id,
           amount,
+          received_amount,
+          change_amount,
           payment_method,
           received_by_user_id
         )
-        VALUES (?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
       `).run(
         randomUUID(),
         billId,
-        input.initialPayment,
+        appliedAmount,
+        receivedAmount,
+        changeAmount,
         input.paymentMethod,
         userId
       );
@@ -612,23 +800,31 @@ export function addRepairBillPayment(
       throw new Error("This repair bill is already fully paid.");
     }
 
-    if (amount > balance) {
+    if (paymentMethod !== "CASH" && amount > balance) {
       throw new Error("Payment cannot exceed the remaining balance.");
     }
+
+    const appliedAmount =
+      paymentMethod === "CASH" ? Math.min(amount, balance) : amount;
+    const changeAmount = Math.max(0, amount - appliedAmount);
 
     db.prepare(`
       INSERT INTO repair_bill_payments (
         id,
         bill_id,
         amount,
+        received_amount,
+        change_amount,
         payment_method,
         received_by_user_id
       )
-      VALUES (?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(
       randomUUID(),
       billId,
+      appliedAmount,
       amount,
+      changeAmount,
       paymentMethod,
       userId
     );
