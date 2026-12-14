@@ -1,9 +1,9 @@
-
+﻿
 import { getDatabase } from "./database";
 
 export type DashboardSummary = {
   todaySales: number;
-  activeRepairs: number;
+  monthlySales: number;  activeRepairs: number;
   completedRepairsToday: number;
   pendingPayments: number;
 
@@ -48,6 +48,112 @@ export type DashboardSummary = {
   }[];
 };
 
+export type DailySalesPayment = {
+  id: string;
+  source: "CUSTOMER_BILLING" | "REPAIR_BILLING" | "REPAIR_ADVANCE";
+  reference: string;
+  customerName: string;
+  device: string;
+  amount: number;
+  paymentMethod: string;
+  receivedBy: string;
+  createdAt: string;
+};
+
+export type DailySalesReport = {
+  totalReceived: number;
+  customerBilling: number;
+  repairBilling: number;
+  repairAdvances: number;
+  payments: DailySalesPayment[];
+};
+
+export function getDailySalesReport(): DailySalesReport {
+  const db = getDatabase();
+
+  const payments = db.prepare(`
+    SELECT
+      p.id AS id,
+      'CUSTOMER_BILLING' AS source,
+      b.bill_number AS reference,
+      b.customer_name AS customerName,
+      '' AS device,
+      p.amount AS amount,
+      p.payment_method AS paymentMethod,
+      u.username AS receivedBy,
+      p.created_at AS createdAt
+    FROM customer_bill_payments p
+    INNER JOIN customer_bills b ON b.id = p.bill_id
+    INNER JOIN users u ON u.id = p.received_by_user_id
+    WHERE b.deleted_at IS NULL
+      AND date(p.created_at, 'localtime') = date('now', 'localtime')
+
+    UNION ALL
+
+    SELECT
+      p.id AS id,
+      'REPAIR_BILLING' AS source,
+      b.bill_number AS reference,
+      r.customer_name AS customerName,
+      r.device AS device,
+      p.amount AS amount,
+      p.payment_method AS paymentMethod,
+      u.username AS receivedBy,
+      p.created_at AS createdAt
+    FROM repair_bill_payments p
+    INNER JOIN repair_bills b ON b.id = p.bill_id
+    INNER JOIN repairs r ON r.id = b.repair_id
+    INNER JOIN users u ON u.id = p.received_by_user_id
+    WHERE b.deleted_at IS NULL
+      AND date(p.created_at, 'localtime') = date('now', 'localtime')
+
+    UNION ALL
+
+    SELECT
+      p.id AS id,
+      'REPAIR_ADVANCE' AS source,
+      'Repair Advance' AS reference,
+      r.customer_name AS customerName,
+      r.device AS device,
+      p.amount AS amount,
+      p.payment_method AS paymentMethod,
+      u.username AS receivedBy,
+      p.created_at AS createdAt
+    FROM repair_advance_payments p
+    INNER JOIN repairs r ON r.id = p.repair_id
+    INNER JOIN users u ON u.id = p.received_by_user_id
+    WHERE date(p.created_at, 'localtime') = date('now', 'localtime')
+
+    ORDER BY createdAt DESC, id DESC
+  `).all() as DailySalesPayment[];
+
+  const totals = payments.reduce(
+    (result, payment) => {
+      result.totalReceived += Number(payment.amount);
+
+      if (payment.source === "CUSTOMER_BILLING") {
+        result.customerBilling += Number(payment.amount);
+      } else if (payment.source === "REPAIR_BILLING") {
+        result.repairBilling += Number(payment.amount);
+      } else {
+        result.repairAdvances += Number(payment.amount);
+      }
+
+      return result;
+    },
+    {
+      totalReceived: 0,
+      customerBilling: 0,
+      repairBilling: 0,
+      repairAdvances: 0,
+    }
+  );
+
+  return {
+    ...totals,
+    payments,
+  };
+}
 export function getDashboardSummary(): DashboardSummary {
   const db = getDatabase();
 
@@ -79,6 +185,35 @@ export function getDashboardSummary(): DashboardSummary {
     )
   `).get() as { total: number | null };
 
+
+  // MONTHLY SALES - actual payments received during current month.
+  const monthlySales = db.prepare(`
+    SELECT COALESCE(SUM(amount), 0) AS total
+    FROM (
+      SELECT p.amount
+      FROM customer_bill_payments p
+      INNER JOIN customer_bills b ON b.id = p.bill_id
+      WHERE b.deleted_at IS NULL
+        AND date(p.created_at, 'localtime') >= date('now', 'localtime', 'start of month')
+        AND date(p.created_at, 'localtime') < date('now', 'localtime', 'start of month', '+1 month')
+
+      UNION ALL
+
+      SELECT p.amount
+      FROM repair_bill_payments p
+      INNER JOIN repair_bills b ON b.id = p.bill_id
+      WHERE b.deleted_at IS NULL
+        AND date(p.created_at, 'localtime') >= date('now', 'localtime', 'start of month')
+        AND date(p.created_at, 'localtime') < date('now', 'localtime', 'start of month', '+1 month')
+
+      UNION ALL
+
+      SELECT amount
+      FROM repair_advance_payments
+      WHERE date(created_at, 'localtime') >= date('now', 'localtime', 'start of month')
+        AND date(created_at, 'localtime') < date('now', 'localtime', 'start of month', '+1 month')
+    )
+  `).get() as { total: number | null };
 
   // REPAIR STATUS COUNTS
   const repairCounts = db.prepare(`
@@ -277,6 +412,7 @@ export function getDashboardSummary(): DashboardSummary {
 
   return {
     todaySales: Number(sales.total ?? 0),
+    monthlySales: Number(monthlySales.total ?? 0),
 
     activeRepairs: Number(repairCounts.totalActive ?? 0),
 
@@ -319,3 +455,226 @@ export function getDashboardSummary(): DashboardSummary {
     recentRepairs,
   };
 }
+
+export type SalesAnalysisGranularity = "DAILY" | "WEEKLY" | "MONTHLY";
+
+export type SalesAnalysisReport = {
+  startDate: string;
+  endDate: string;
+  granularity: SalesAnalysisGranularity;
+  totalReceived: number;
+  todaySales: number;
+  monthlySales: number;
+  customerBilling: number;
+  repairBilling: number;
+  repairAdvances: number;
+  trend: { date: string; label: string; amount: number }[];
+  paymentMethods: { method: string; amount: number }[];
+  payments: DailySalesPayment[];
+};
+
+export function getSalesAnalysisReport(
+  startDate: string,
+  endDate: string,
+  granularity: SalesAnalysisGranularity
+): SalesAnalysisReport {
+  const db = getDatabase();
+
+  const isValidDate = (value: string) =>
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) &&
+    new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+
+  if (!isValidDate(startDate) || !isValidDate(endDate) || startDate > endDate) {
+    throw new Error("Invalid sales analysis date range.");
+  }
+
+  if (!["DAILY", "WEEKLY", "MONTHLY"].includes(granularity)) {
+    throw new Error("Invalid sales analysis grouping.");
+  }
+
+  const payments = db.prepare(`
+    SELECT
+      p.id AS id,
+      'CUSTOMER_BILLING' AS source,
+      b.bill_number AS reference,
+      b.customer_name AS customerName,
+      '' AS device,
+      p.amount AS amount,
+      p.payment_method AS paymentMethod,
+      u.username AS receivedBy,
+      p.created_at AS createdAt
+    FROM customer_bill_payments p
+    INNER JOIN customer_bills b ON b.id = p.bill_id
+    INNER JOIN users u ON u.id = p.received_by_user_id
+    WHERE b.deleted_at IS NULL
+      AND date(p.created_at, 'localtime') BETWEEN @startDate AND @endDate
+
+    UNION ALL
+
+    SELECT
+      p.id AS id,
+      'REPAIR_BILLING' AS source,
+      b.bill_number AS reference,
+      r.customer_name AS customerName,
+      r.device AS device,
+      p.amount AS amount,
+      p.payment_method AS paymentMethod,
+      u.username AS receivedBy,
+      p.created_at AS createdAt
+    FROM repair_bill_payments p
+    INNER JOIN repair_bills b ON b.id = p.bill_id
+    INNER JOIN repairs r ON r.id = b.repair_id
+    INNER JOIN users u ON u.id = p.received_by_user_id
+    WHERE b.deleted_at IS NULL
+      AND date(p.created_at, 'localtime') BETWEEN @startDate AND @endDate
+
+    UNION ALL
+
+    SELECT
+      p.id AS id,
+      'REPAIR_ADVANCE' AS source,
+      'Repair Advance' AS reference,
+      r.customer_name AS customerName,
+      r.device AS device,
+      p.amount AS amount,
+      p.payment_method AS paymentMethod,
+      u.username AS receivedBy,
+      p.created_at AS createdAt
+    FROM repair_advance_payments p
+    INNER JOIN repairs r ON r.id = p.repair_id
+    INNER JOIN users u ON u.id = p.received_by_user_id
+    WHERE date(p.created_at, 'localtime') BETWEEN @startDate AND @endDate
+
+    ORDER BY createdAt DESC, id DESC
+  `).all({ startDate, endDate }) as DailySalesPayment[];
+
+  const totals = payments.reduce(
+    (result, payment) => {
+      const amount = Number(payment.amount ?? 0);
+      result.totalReceived += amount;
+
+      if (payment.source === "CUSTOMER_BILLING") {
+        result.customerBilling += amount;
+      } else if (payment.source === "REPAIR_BILLING") {
+        result.repairBilling += amount;
+      } else {
+        result.repairAdvances += amount;
+      }
+
+      return result;
+    },
+    {
+      totalReceived: 0,
+      customerBilling: 0,
+      repairBilling: 0,
+      repairAdvances: 0,
+    }
+  );
+
+  const today = db.prepare(`
+    SELECT COALESCE(SUM(amount), 0) AS total
+    FROM (
+      SELECT p.amount
+      FROM customer_bill_payments p
+      INNER JOIN customer_bills b ON b.id = p.bill_id
+      WHERE b.deleted_at IS NULL
+        AND date(p.created_at, 'localtime') = date('now', 'localtime')
+
+      UNION ALL
+
+      SELECT p.amount
+      FROM repair_bill_payments p
+      INNER JOIN repair_bills b ON b.id = p.bill_id
+      WHERE b.deleted_at IS NULL
+        AND date(p.created_at, 'localtime') = date('now', 'localtime')
+
+      UNION ALL
+
+      SELECT p.amount
+      FROM repair_advance_payments p
+      WHERE date(p.created_at, 'localtime') = date('now', 'localtime')
+    )
+  `).get() as { total: number };
+
+  const month = db.prepare(`
+    SELECT COALESCE(SUM(amount), 0) AS total
+    FROM (
+      SELECT p.amount
+      FROM customer_bill_payments p
+      INNER JOIN customer_bills b ON b.id = p.bill_id
+      WHERE b.deleted_at IS NULL
+        AND date(p.created_at, 'localtime') >= date('now', 'localtime', 'start of month')
+        AND date(p.created_at, 'localtime') < date('now', 'localtime', 'start of month', '+1 month')
+
+      UNION ALL
+
+      SELECT p.amount
+      FROM repair_bill_payments p
+      INNER JOIN repair_bills b ON b.id = p.bill_id
+      WHERE b.deleted_at IS NULL
+        AND date(p.created_at, 'localtime') >= date('now', 'localtime', 'start of month')
+        AND date(p.created_at, 'localtime') < date('now', 'localtime', 'start of month', '+1 month')
+
+      UNION ALL
+
+      SELECT p.amount
+      FROM repair_advance_payments p
+      WHERE date(p.created_at, 'localtime') >= date('now', 'localtime', 'start of month')
+        AND date(p.created_at, 'localtime') < date('now', 'localtime', 'start of month', '+1 month')
+    )
+  `).get() as { total: number };
+
+  const buckets = new Map<string, number>();
+
+  for (const payment of payments) {
+    const date = payment.createdAt.slice(0, 10);
+    let key = date;
+
+    if (granularity === "WEEKLY") {
+      const parsed = new Date(`${date}T00:00:00Z`);
+      const day = (parsed.getUTCDay() + 6) % 7;
+      parsed.setUTCDate(parsed.getUTCDate() - day);
+      key = parsed.toISOString().slice(0, 10);
+    } else if (granularity === "MONTHLY") {
+      key = date.slice(0, 7);
+    }
+
+    buckets.set(key, (buckets.get(key) ?? 0) + Number(payment.amount ?? 0));
+  }
+
+  const trend = Array.from(buckets.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, amount]) => ({
+      date,
+      label: date,
+      amount,
+    }));
+
+  const methodTotals = new Map<string, number>();
+
+  for (const payment of payments) {
+    const method = payment.paymentMethod || "Other";
+    methodTotals.set(
+      method,
+      (methodTotals.get(method) ?? 0) + Number(payment.amount ?? 0)
+    );
+  }
+
+  const paymentMethods = Array.from(methodTotals.entries())
+    .map(([method, amount]) => ({ method, amount }))
+    .sort((a, b) => b.amount - a.amount);
+
+  return {
+    startDate,
+    endDate,
+    granularity,
+    ...totals,
+    todaySales: Number(today.total ?? 0),
+    monthlySales: Number(month.total ?? 0),
+    trend,
+    paymentMethods,
+    payments,
+  };
+}
+

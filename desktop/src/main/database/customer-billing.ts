@@ -872,3 +872,68 @@ export function getProductSalesSummary(
     costDataComplete: sales.unavailable_cost_item_count === 0,
   };
 }
+export type CustomerBillSummary = {
+  totalBills: number;
+  totalSales: number;
+  collectedAmount: number;
+  outstandingBalance: number;
+};
+
+export function getCustomerBillSummary(
+  startDate: string,
+  endDate: string
+): CustomerBillSummary {
+  if (
+    !isValidSummaryDate(startDate) ||
+    !isValidSummaryDate(endDate) ||
+    startDate > endDate
+  ) {
+    throw new Error("Invalid summary date range.");
+  }
+
+  const db = getDatabase();
+
+  const bills = db.prepare(`
+    SELECT
+      COUNT(*) AS total_bills,
+      COALESCE(SUM(b.total_amount), 0) AS total_sales,
+      COALESCE(SUM(
+        b.total_amount - COALESCE(
+          (
+            SELECT SUM(p.amount)
+            FROM customer_bill_payments p
+            WHERE p.bill_id = b.id
+          ),
+          0
+        )
+      ), 0) AS outstanding_balance
+    FROM customer_bills b
+    WHERE b.deleted_at IS NULL
+      AND date(b.created_at, 'localtime') >= ?
+      AND date(b.created_at, 'localtime') <= ?
+  `).get(startDate, endDate) as {
+    total_bills: number;
+    total_sales: number;
+    outstanding_balance: number;
+  };
+
+  const payments = db.prepare(`
+    SELECT
+      COALESCE(SUM(p.amount), 0) AS collected_amount
+    FROM customer_bill_payments p
+    INNER JOIN customer_bills b
+      ON b.id = p.bill_id
+    WHERE b.deleted_at IS NULL
+      AND date(p.created_at, 'localtime') >= ?
+      AND date(p.created_at, 'localtime') <= ?
+  `).get(startDate, endDate) as {
+    collected_amount: number;
+  };
+
+  return {
+    totalBills: bills.total_bills,
+    totalSales: bills.total_sales,
+    collectedAmount: payments.collected_amount,
+    outstandingBalance: bills.outstanding_balance,
+  };
+}

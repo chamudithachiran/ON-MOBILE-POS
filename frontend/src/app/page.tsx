@@ -1,4 +1,4 @@
-﻿
+
 "use client";
 
 import { useEffect, useState } from "react";
@@ -872,11 +872,11 @@ function EmployeeManagement() {
     setMessage("");
     setError("");
     if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(username.trim())) {
-      setError("Username must be 3Ã¢â‚¬â€œ30 characters (letters, numbers, _, . or -).");
+      setError("Username must be 3-30 characters (letters, numbers, _, . or -).");
       return;
     }
     if (password.length < 10 || password.length > 256) {
-      setError("Password must contain 10Ã¢â‚¬â€œ256 characters.");
+      setError("Password must contain 10-256 characters.");
       return;
     }
     const employeeApi = window.desktop?.employees;
@@ -930,7 +930,7 @@ function EmployeeManagement() {
     event.preventDefault();
     if (!resetId) return;
     if (newPassword.length < 10 || newPassword.length > 256) {
-      setError("New password must contain 10Ã¢â‚¬â€œ256 characters.");
+      setError("New password must contain 10-256 characters.");
       return;
     }
     const employeeApi = window.desktop?.employees;
@@ -997,6 +997,30 @@ function Dashboard({
   const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
   const [dashboardLoading, setDashboardLoading] = useState(isOwner);
   const [dashboardError, setDashboardError] = useState("");
+  const [dailySalesReport, setDailySalesReport] = useState<DailySalesReport | null>(null);
+  const [dailySalesReportLoading, setDailySalesReportLoading] = useState(false);
+  const [dailySalesReportError, setDailySalesReportError] = useState("");
+  const [dailySalesFilter, setDailySalesFilter] = useState<
+    "ALL" | "CUSTOMER_BILLING" | "REPAIR_BILLING" | "REPAIR_ADVANCE"
+  >("ALL");
+
+  const [salesAnalysisReport, setSalesAnalysisReport] = useState<SalesAnalysisReport | null>(null);
+  const [salesAnalysisLoading, setSalesAnalysisLoading] = useState(false);
+  const [salesAnalysisError, setSalesAnalysisError] = useState("");
+  const [salesAnalysisPreset, setSalesAnalysisPreset] = useState<"LAST_7_DAYS" | "LAST_30_DAYS" | "THIS_MONTH" | "CUSTOM">("LAST_30_DAYS");
+  const [salesAnalysisStartDate, setSalesAnalysisStartDate] = useState(() => {
+    const date = new Date();
+    date.setDate(date.getDate() - 29);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  });
+  const [salesAnalysisEndDate, setSalesAnalysisEndDate] = useState(() => {
+    const date = new Date();
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  });
+  const [salesAnalysisGranularity, setSalesAnalysisGranularity] = useState<SalesAnalysisGranularity>("DAILY");
+  const [salesAnalysisSourceFilter, setSalesAnalysisSourceFilter] = useState("ALL");
+  const [salesAnalysisMethodFilter, setSalesAnalysisMethodFilter] = useState("ALL");
+  const [salesAnalysisReceiverFilter, setSalesAnalysisReceiverFilter] = useState("ALL");
 
   const [showOwnerAccountModal, setShowOwnerAccountModal] = useState(false);
   const [ownerUsername, setOwnerUsername] = useState(currentUser.username);
@@ -1012,13 +1036,13 @@ function Dashboard({
 
     if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(cleanUsername)) {
       setOwnerAccountError(true);
-      setOwnerAccountMessage("Username must be 3–30 valid characters.");
+      setOwnerAccountMessage("Username must be 3-30 valid characters.");
       return;
     }
 
     if (ownerPassword.length < 10 || ownerPassword.length > 256) {
       setOwnerAccountError(true);
-      setOwnerAccountMessage("Password must contain 10–256 characters.");
+      setOwnerAccountMessage("Password must contain 10-256 characters.");
       return;
     }
 
@@ -1121,6 +1145,101 @@ function Dashboard({
     };
   }, [isOwner, activeModule]);
 
+  useEffect(() => {
+    if (!isOwner || activeModule !== "Daily Sales Report") return;
+
+    let cancelled = false;
+
+    async function loadDailySalesReport() {
+      setDailySalesReportLoading(true);
+      setDailySalesReportError("");
+
+      try {
+        const reportApi = window.desktop?.dashboard;
+
+        if (!reportApi?.dailySalesReport) {
+          throw new Error("Daily Sales Report service is not available.");
+        }
+
+        const report = await reportApi.dailySalesReport();
+
+        if (!cancelled) {
+          setDailySalesReport(report);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setDailySalesReportError(
+            error instanceof Error
+              ? error.message
+              : "Unable to load Daily Sales Report."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setDailySalesReportLoading(false);
+        }
+      }
+    }
+
+    void loadDailySalesReport();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOwner, activeModule]);
+
+  useEffect(() => {
+    if (!isOwner || activeModule !== "Sales Analysis") return;
+
+    let cancelled = false;
+
+    async function loadSalesAnalysis() {
+      setSalesAnalysisLoading(true);
+      setSalesAnalysisError("");
+
+      try {
+        const reportApi = window.desktop?.dashboard;
+
+        if (!reportApi?.salesAnalysis) {
+          throw new Error("Sales Analysis service is not available.");
+        }
+
+        const report = await reportApi.salesAnalysis(
+          salesAnalysisStartDate,
+          salesAnalysisEndDate,
+          salesAnalysisGranularity
+        );
+
+        if (!cancelled) {
+          setSalesAnalysisReport(report);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setSalesAnalysisError(
+            error instanceof Error
+              ? error.message
+              : "Unable to load Sales Analysis."
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setSalesAnalysisLoading(false);
+        }
+      }
+    }
+
+    void loadSalesAnalysis();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isOwner,
+    activeModule,
+    salesAnalysisStartDate,
+    salesAnalysisEndDate,
+    salesAnalysisGranularity,
+  ]);
 
   const ownerNavItems = [
     { label: "Dashboard", icon: LayoutDashboard },
@@ -1129,6 +1248,7 @@ function Dashboard({
     { label: "Repair Billing", icon: Receipt },
     { label: "Customer Billing", icon: ShoppingCart },
     { label: "Employee Management", icon: Users },
+    { label: "Sales Analysis", icon: TrendingUp },
   ];
 
   const employeeNavItems = [
@@ -1145,6 +1265,48 @@ function Dashboard({
       .toLowerCase()
       .includes(search.toLowerCase())
   );
+
+  const filteredDailySalesPayments = (dailySalesReport?.payments ?? []).filter(
+    (payment) =>
+      dailySalesFilter === "ALL" || payment.source === dailySalesFilter
+  );
+  const getSalesAnalysisMethodCategory = (method: string) => {
+    const normalized = method.trim().toLowerCase().replace(/[_-]+/g, " ");
+
+    if (normalized === "cash") return "Cash";
+    if (normalized.includes("card")) return "Card";
+    if (normalized.includes("bank") || normalized.includes("transfer")) return "Bank Transfer";
+    return "Other";
+  };
+
+  const salesAnalysisPayments = salesAnalysisReport?.payments ?? [];
+
+  const filteredSalesAnalysisPayments = salesAnalysisPayments.filter((payment) => {
+    const sourceMatches =
+      salesAnalysisSourceFilter === "ALL" ||
+      payment.source === salesAnalysisSourceFilter;
+
+    const methodMatches =
+      salesAnalysisMethodFilter === "ALL" ||
+      getSalesAnalysisMethodCategory(payment.paymentMethod || "") === salesAnalysisMethodFilter;
+
+    const receiverMatches =
+      salesAnalysisReceiverFilter === "ALL" ||
+      payment.receivedBy === salesAnalysisReceiverFilter;
+
+    return sourceMatches && methodMatches && receiverMatches;
+  });
+
+  const salesAnalysisMethodTotals = ["Cash", "Card", "Bank Transfer", "Other"].map((method) => ({
+    method,
+    amount: salesAnalysisPayments
+      .filter((payment) => getSalesAnalysisMethodCategory(payment.paymentMethod || "") === method)
+      .reduce((total, payment) => total + Number(payment.amount || 0), 0),
+  }));
+
+  const salesAnalysisReceivers = Array.from(
+    new Set(salesAnalysisPayments.map((payment) => payment.receivedBy).filter(Boolean))
+  ).sort();
 
   const formatCurrency = (amount: number) =>
     `Rs. ${Number(amount || 0).toLocaleString("en-LK")}`;
@@ -1322,7 +1484,410 @@ function Dashboard({
           <RepairBillingManagement isOwner={isOwner} />
         ) : activeModule === "Customer Billing" ? (
           <CustomerBillingManagement isOwner={isOwner} />
-        ) : activeModule === "Dashboard" && !isOwner ? (
+        ) : activeModule === "Sales Analysis" && isOwner ? (
+  <div className="dashboard-content">
+    <div className="welcome-row">
+      <div>
+        <p className="eyebrow">OWNER REPORT</p>
+        <h3>Sales Analysis</h3>
+        <p className="welcome-subtitle">Sales and payment collection analysis.</p>
+      </div>
+      <div className="date-chip">
+        <CalendarDays size={16} />
+        {salesAnalysisStartDate} - {salesAnalysisEndDate}
+      </div>
+    </div>
+
+    <button
+      className="primary-button"
+      onClick={() => setActiveModule("Dashboard")}
+      style={{ marginBottom: "20px" }}
+    >
+      <LayoutDashboard size={15} />
+      Back to Dashboard
+    </button>
+
+    <section className="panel" style={{ marginBottom: "20px" }}>
+      <div className="panel-header">
+        <div>
+          <h3>Date Range</h3>
+          <p className="welcome-subtitle">Choose the period to analyze.</p>
+        </div>
+      </div>
+
+      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+        {[
+          { label: "Last 7 Days", value: "LAST_7_DAYS" },
+          { label: "Last 30 Days", value: "LAST_30_DAYS" },
+          { label: "This Month", value: "THIS_MONTH" },
+        ].map((preset) => (
+          <button
+            key={preset.value}
+            className={salesAnalysisPreset === preset.value ? "primary-button" : "secondary-button"}
+            onClick={() => {
+              const end = new Date();
+              const start = new Date();
+              if (preset.value === "LAST_7_DAYS") start.setDate(start.getDate() - 6);
+              if (preset.value === "LAST_30_DAYS") start.setDate(start.getDate() - 29);
+              if (preset.value === "THIS_MONTH") start.setDate(1);
+              const toInput = (date: Date) =>
+                `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+              setSalesAnalysisPreset(preset.value as typeof salesAnalysisPreset);
+              setSalesAnalysisStartDate(toInput(start));
+              setSalesAnalysisEndDate(toInput(end));
+            }}
+          >
+            {preset.label}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", gap: "14px", flexWrap: "wrap", marginTop: "16px" }}>
+        <label>
+          Start Date
+          <input
+            type="date"
+            value={salesAnalysisStartDate}
+            onChange={(event) => {
+              setSalesAnalysisPreset("CUSTOM");
+              setSalesAnalysisStartDate(event.target.value);
+            }}
+          />
+        </label>
+        <label>
+          End Date
+          <input
+            type="date"
+            value={salesAnalysisEndDate}
+            min={salesAnalysisStartDate}
+            onChange={(event) => {
+              setSalesAnalysisPreset("CUSTOM");
+              setSalesAnalysisEndDate(event.target.value);
+            }}
+          />
+        </label>
+      </div>
+    </section>
+
+    <div className="stats-grid">
+      <div className="stat-card">
+        <div className="stat-top">Total Collected<div className="stat-icon blue"><Wallet size={19} /></div></div>
+        <strong className="stat-value">{formatCurrency(salesAnalysisReport?.totalReceived ?? 0)}</strong>
+        <div className="stat-bottom">Selected date range</div>
+      </div>
+      <div className="stat-card">
+        <div className="stat-top">Today's Sales<div className="stat-icon green"><CalendarDays size={19} /></div></div>
+        <strong className="stat-value">{formatCurrency(salesAnalysisReport?.todaySales ?? 0)}</strong>
+        <div className="stat-bottom">Payments received today</div>
+      </div>
+      <div className="stat-card">
+        <div className="stat-top">Monthly Sales<div className="stat-icon purple"><TrendingUp size={19} /></div></div>
+        <strong className="stat-value">{formatCurrency(salesAnalysisReport?.monthlySales ?? 0)}</strong>
+        <div className="stat-bottom">Payments received this month</div>
+      </div>
+      <div className="stat-card">
+        <div className="stat-top">Customer Billing<div className="stat-icon blue"><ShoppingCart size={19} /></div></div>
+        <strong className="stat-value">{formatCurrency(salesAnalysisReport?.customerBilling ?? 0)}</strong>
+        <div className="stat-bottom">Selected date range</div>
+      </div>
+      <div className="stat-card">
+        <div className="stat-top">Repair Billing<div className="stat-icon purple"><Receipt size={19} /></div></div>
+        <strong className="stat-value">{formatCurrency(salesAnalysisReport?.repairBilling ?? 0)}</strong>
+        <div className="stat-bottom">Selected date range</div>
+      </div>
+      <div className="stat-card">
+        <div className="stat-top">Repair Advances<div className="stat-icon green"><Wallet size={19} /></div></div>
+        <strong className="stat-value">{formatCurrency(salesAnalysisReport?.repairAdvances ?? 0)}</strong>
+        <div className="stat-bottom">Selected date range</div>
+      </div>
+    </div>
+
+    <section className="panel" style={{ marginTop: "24px" }}>
+      <div className="panel-header">
+        <div>
+          <h3>Sales Trend</h3>
+          <p className="welcome-subtitle">Payment collection over time.</p>
+        </div>
+        <select
+          value={salesAnalysisGranularity}
+          onChange={(event) => setSalesAnalysisGranularity(event.target.value as SalesAnalysisGranularity)}
+          aria-label="Sales chart grouping"
+        >
+          <option value="DAILY">Daily</option>
+          <option value="WEEKLY">Weekly</option>
+          <option value="MONTHLY">Monthly</option>
+        </select>
+      </div>
+      <div style={{ width: "100%", height: "300px" }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={salesAnalysisReport?.trend ?? []}>
+            <CartesianGrid strokeDasharray="3 3" />
+            <XAxis dataKey="label" />
+            <YAxis />
+            <Tooltip formatter={(value) => formatCurrency(Number(value ?? 0))} />
+            <Area type="monotone" dataKey="amount" name="Collected" stroke="#2563eb" fill="#93c5fd" />
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+    </section>
+
+    <section className="panel" style={{ marginTop: "24px" }}>
+      <div className="panel-header">
+        <div>
+          <h3>Payment Method Breakdown</h3>
+          <p className="welcome-subtitle">Collection by payment method.</p>
+        </div>
+      </div>
+      <div className="stats-grid">
+        {salesAnalysisMethodTotals.map((item) => (
+          <div className="stat-card" key={item.method}>
+            <div className="stat-top">{item.method}</div>
+            <strong className="stat-value">{formatCurrency(item.amount)}</strong>
+          </div>
+        ))}
+      </div>
+      <div style={{ width: "100%", height: "260px", marginTop: "16px" }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie data={salesAnalysisMethodTotals.filter((item) => item.amount > 0)} dataKey="amount" nameKey="method" cx="50%" cy="50%" outerRadius={90} label />
+            <Tooltip formatter={(value) => formatCurrency(Number(value ?? 0))} />
+            <Legend />
+          </PieChart>
+        </ResponsiveContainer>
+      </div>
+    </section>
+
+    <section className="panel" style={{ marginTop: "24px" }}>
+      <div className="panel-header">
+        <div>
+          <h3>Payment History</h3>
+          <p className="welcome-subtitle">{filteredSalesAnalysisPayments.length} payment records</p>
+        </div>
+      </div>
+
+      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginBottom: "18px" }}>
+        <select value={salesAnalysisSourceFilter} onChange={(event) => setSalesAnalysisSourceFilter(event.target.value)} aria-label="Filter payment source">
+          <option value="ALL">All Sources</option>
+          <option value="CUSTOMER_BILLING">Customer Billing</option>
+          <option value="REPAIR_BILLING">Repair Billing</option>
+          <option value="REPAIR_ADVANCE">Repair Advances</option>
+        </select>
+        <select value={salesAnalysisMethodFilter} onChange={(event) => setSalesAnalysisMethodFilter(event.target.value)} aria-label="Filter payment method">
+          <option value="ALL">All Methods</option>
+          <option value="Cash">Cash</option>
+          <option value="Card">Card</option>
+          <option value="Bank Transfer">Bank Transfer</option>
+          <option value="Other">Other</option>
+        </select>
+        <select value={salesAnalysisReceiverFilter} onChange={(event) => setSalesAnalysisReceiverFilter(event.target.value)} aria-label="Filter received by">
+          <option value="ALL">All Receivers</option>
+          {salesAnalysisReceivers.map((receiver) => (
+            <option key={receiver} value={receiver}>{receiver}</option>
+          ))}
+        </select>
+      </div>
+
+      {salesAnalysisLoading ? (
+        <div className="empty-row">Loading Sales Analysis...</div>
+      ) : salesAnalysisError ? (
+        <div className="dashboard-note" role="alert">
+          <AlertTriangle size={14} />
+          {salesAnalysisError}
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>REFERENCE</th>
+                <th>SOURCE</th>
+                <th>CUSTOMER</th>
+                <th>DEVICE</th>
+                <th>DATE / TIME</th>
+                <th>METHOD</th>
+                <th>RECEIVED BY</th>
+                <th>AMOUNT</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredSalesAnalysisPayments.map((payment) => (
+                <tr key={`${payment.source}-${payment.id}`}>
+                  <td>{payment.reference}</td>
+                  <td>{payment.source === "CUSTOMER_BILLING" ? "Customer Billing" : payment.source === "REPAIR_BILLING" ? "Repair Billing" : "Repair Advance"}</td>
+                  <td>{payment.customerName}</td>
+                  <td>{payment.device || "—"}</td>
+                  <td>{new Date(payment.createdAt.replace(" ", "T")).toLocaleString("en-LK")}</td>
+                  <td>{payment.paymentMethod}</td>
+                  <td>{payment.receivedBy}</td>
+                  <td className="amount-cell">{formatCurrency(payment.amount)}</td>
+                </tr>
+              ))}
+              {filteredSalesAnalysisPayments.length === 0 && (
+                <tr><td colSpan={8} className="empty-row">No payments found for this selection.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  </div>
+        ) : activeModule === "Daily Sales Report" && isOwner ? (
+  <div className="dashboard-content">
+    <div className="welcome-row">
+      <div>
+        <p className="eyebrow">OWNER REPORT</p>
+        <h3>Daily Sales Report</h3>
+        <p className="welcome-subtitle">Today's payment collection details.</p>
+      </div>
+
+      <div className="date-chip">
+        <CalendarDays size={16} />
+        {today}
+      </div>
+    </div>
+
+    <button
+      className="primary-button"
+      onClick={() => setActiveModule("Dashboard")}
+      style={{ marginBottom: "20px" }}
+    >
+      <LayoutDashboard size={15} />
+      Back to Dashboard
+    </button>
+
+    <div className="stats-grid">
+      <div className="stat-card">
+        <div className="stat-top">
+          Total Received
+          <div className="stat-icon blue"><Wallet size={19} /></div>
+        </div>
+        <strong className="stat-value">
+          {formatCurrency(dailySalesReport?.totalReceived ?? 0)}
+        </strong>
+        <div className="stat-bottom">All payments received today</div>
+      </div>
+
+      <div className="stat-card">
+        <div className="stat-top">
+          Customer Billing
+          <div className="stat-icon purple"><ShoppingCart size={19} /></div>
+        </div>
+        <strong className="stat-value">
+          {formatCurrency(dailySalesReport?.customerBilling ?? 0)}
+        </strong>
+        <div className="stat-bottom">Customer bill payments</div>
+      </div>
+
+      <div className="stat-card">
+        <div className="stat-top">
+          Repair Billing
+          <div className="stat-icon blue"><Receipt size={19} /></div>
+        </div>
+        <strong className="stat-value">
+          {formatCurrency(dailySalesReport?.repairBilling ?? 0)}
+        </strong>
+        <div className="stat-bottom">Repair bill payments</div>
+      </div>
+
+      <div className="stat-card">
+        <div className="stat-top">
+          Repair Advances
+          <div className="stat-icon green"><Wallet size={19} /></div>
+        </div>
+        <strong className="stat-value">
+          {formatCurrency(dailySalesReport?.repairAdvances ?? 0)}
+        </strong>
+        <div className="stat-bottom">Repair advance payments</div>
+      </div>
+    </div>
+
+    <section className="panel" style={{ marginTop: "24px" }}>
+      <div className="panel-header">
+        <div>
+          <h3>Payment History</h3>
+          <p className="welcome-subtitle">
+            {filteredDailySalesPayments.length} payment records
+          </p>
+        </div>
+
+        <select
+          value={dailySalesFilter}
+          onChange={(event) =>
+            setDailySalesFilter(
+              event.target.value as typeof dailySalesFilter
+            )
+          }
+          aria-label="Filter payment source"
+        >
+          <option value="ALL">All Payments</option>
+          <option value="CUSTOMER_BILLING">Customer Billing</option>
+          <option value="REPAIR_BILLING">Repair Billing</option>
+          <option value="REPAIR_ADVANCE">Repair Advances</option>
+        </select>
+      </div>
+
+      {dailySalesReportLoading ? (
+        <div className="empty-row">Loading Daily Sales Report...</div>
+      ) : dailySalesReportError ? (
+        <div className="dashboard-note" role="alert">
+          <AlertTriangle size={14} />
+          {dailySalesReportError}
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>REFERENCE</th>
+                <th>SOURCE</th>
+                <th>CUSTOMER</th>
+                <th>DEVICE</th>
+                <th>DATE / TIME</th>
+                <th>METHOD</th>
+                <th>RECEIVED BY</th>
+                <th>AMOUNT</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredDailySalesPayments.map((payment) => (
+                <tr key={`${payment.source}-${payment.id}`}>
+                  <td>{payment.reference}</td>
+                  <td>
+                    {payment.source === "CUSTOMER_BILLING"
+                      ? "Customer Billing"
+                      : payment.source === "REPAIR_BILLING"
+                        ? "Repair Billing"
+                        : "Repair Advance"}
+                  </td>
+                  <td>{payment.customerName}</td>
+                  <td>{payment.device || "—"}</td>
+                  <td>
+                    {new Date(
+                      payment.createdAt.replace(" ", "T")
+                    ).toLocaleString("en-LK")}
+                  </td>
+                  <td>{payment.paymentMethod}</td>
+                  <td>{payment.receivedBy}</td>
+                  <td className="amount-cell">
+                    {formatCurrency(payment.amount)}
+                  </td>
+                </tr>
+              ))}
+
+              {filteredDailySalesPayments.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="empty-row">
+                    No payments found for this selection today.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  </div>
+) : activeModule === "Dashboard" && !isOwner ? (
   <div className="dashboard-content employee-dashboard">
     <div className="welcome-row employee-welcome-row">
       <div className="employee-welcome-text">
@@ -1412,7 +1977,7 @@ function Dashboard({
             </div>
 
             <div className="stats-grid">
-              <div className="stat-card">
+              <button type="button" className="stat-card" onClick={() => setActiveModule("Daily Sales Report")} style={{ width: "100%", textAlign: "left", cursor: "pointer", font: "inherit", color: "inherit" }}>
                 <div className="stat-top">
                   Today's Sales
                   <div className="stat-icon blue">
@@ -1425,6 +1990,22 @@ function Dashboard({
                 <div className="stat-bottom">
                   <TrendingUp size={13} className="stat-direction up" />
                   Payments received today
+                </div>
+              </button>
+
+              <div className="stat-card">
+                <div className="stat-top">
+                  Monthly Sales
+                  <div className="stat-icon green">
+                    <CalendarDays size={19} />
+                  </div>
+                </div>
+                <strong className="stat-value">
+                  {dashboardLoading && !dashboardSummary ? "Loading..." : formatCurrency(dashboardSummary?.monthlySales ?? 0)}
+                </strong>
+                <div className="stat-bottom">
+                  <TrendingUp size={13} className="stat-direction up" />
+                  Payments received this month
                 </div>
               </div>
 
@@ -2175,6 +2756,11 @@ export default function Home() {
     />
   );
 }
+
+
+
+
+
 
 
 

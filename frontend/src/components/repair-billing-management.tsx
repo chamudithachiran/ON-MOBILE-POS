@@ -1985,6 +1985,8 @@ setRepairCart(updatedCart);
                   <th>Repair Status</th>
                   <th>Total Charge</th>
                   <th>Paid</th>
+                  <th>Amount Received</th>
+                  <th>Change Given</th>
                   <th>Balance</th>
                   <th>Payment Status</th>
                   <th>Actions</th>
@@ -2027,6 +2029,15 @@ setRepairCart(updatedCart);
                     <td style={{ whiteSpace: "nowrap", color: "#167044" }}>
                       {formatCurrency(bill.paidAmount)}
                     </td>
+
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      {formatCurrency(bill.payments.reduce((total, payment) => total + payment.receivedAmount, 0))}
+                    </td>
+
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      {formatCurrency(bill.payments.reduce((total, payment) => total + payment.changeAmount, 0))}
+                    </td>
+
 
                     <td style={{ whiteSpace: "nowrap", color: "#b54708" }}>
                       {formatCurrency(bill.balanceDue)}

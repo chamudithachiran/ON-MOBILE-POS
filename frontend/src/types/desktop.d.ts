@@ -1,4 +1,4 @@
-
+﻿
 export {};
 
 declare global {
@@ -26,8 +26,45 @@ declare global {
     | "COMPLETED";
 
  
+  type DailySalesPayment = {
+    id: string;
+    source: "CUSTOMER_BILLING" | "REPAIR_BILLING" | "REPAIR_ADVANCE";
+    reference: string;
+    customerName: string;
+    device: string;
+    amount: number;
+    paymentMethod: string;
+    receivedBy: string;
+    createdAt: string;
+  };
+
+  type DailySalesReport = {
+    totalReceived: number;
+    customerBilling: number;
+    repairBilling: number;
+    repairAdvances: number;
+    payments: DailySalesPayment[];
+  };
+
+  type SalesAnalysisGranularity = "DAILY" | "WEEKLY" | "MONTHLY";
+
+  type SalesAnalysisReport = {
+    startDate: string;
+    endDate: string;
+    granularity: SalesAnalysisGranularity;
+    totalReceived: number;
+    todaySales: number;
+    monthlySales: number;
+    customerBilling: number;
+    repairBilling: number;
+    repairAdvances: number;
+    trend: { date: string; label: string; amount: number }[];
+    paymentMethods: { method: string; amount: number }[];
+    payments: DailySalesPayment[];
+  };
   interface DashboardSummary {
     todaySales: number;
+  monthlySales: number;
     activeRepairs: number;
     completedRepairsToday: number;
     pendingPayments: number;
@@ -202,6 +239,12 @@ interface RepairBillItem {
     collectedAmount: number;
     outstandingBalance: number;
   }
+  interface CustomerBillSummary {
+    totalBills: number;
+    totalSales: number;
+    collectedAmount: number;
+    outstandingBalance: number;
+  }
   interface Window {
     desktop?: {
       isElectron: boolean;
@@ -362,6 +405,8 @@ interface RepairBillItem {
       // OWNER DASHBOARD
 dashboard: {
   summary: () => Promise<DashboardSummary>;
+  dailySalesReport: () => Promise<DailySalesReport>;
+  salesAnalysis: (startDate: string, endDate: string, granularity: SalesAnalysisGranularity) => Promise<SalesAnalysisReport>;
   onUpdated: (callback: () => void) => () => void;
 };
 
@@ -458,6 +503,11 @@ customerBills: {
     success: boolean;
     message?: string;
     bills: CustomerBillRecord[];
+  }>;
+  summary: (startDate: string, endDate: string) => Promise<{
+    success: boolean;
+    message?: string;
+    summary?: CustomerBillSummary;
   }>;
 
   create: (input: CustomerBillInput) => Promise<{

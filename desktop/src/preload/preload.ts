@@ -1,4 +1,4 @@
-
+﻿
 import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("desktop", {
@@ -207,6 +207,9 @@ contextBridge.exposeInMainWorld("desktop", {
   customerBills: {
     list: () => ipcRenderer.invoke("customer-bills:list"),
 
+    summary: (startDate: string, endDate: string) =>
+      ipcRenderer.invoke("customer-bills:summary", startDate, endDate),
+
     create: (input: {
       customerName: string;
       customerPhone: string;
@@ -239,6 +242,12 @@ contextBridge.exposeInMainWorld("desktop", {
 dashboard: {
   summary: () =>
     ipcRenderer.invoke("dashboard:summary"),
+
+  dailySalesReport: () =>
+    ipcRenderer.invoke("dashboard:daily-sales-report"),
+
+  salesAnalysis: (startDate: string, endDate: string, granularity: "DAILY" | "WEEKLY" | "MONTHLY") =>
+    ipcRenderer.invoke("dashboard:sales-analysis", startDate, endDate, granularity),
 
   onUpdated: (callback: () => void) => {
     const listener = () => callback();

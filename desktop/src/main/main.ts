@@ -20,7 +20,7 @@ import {
   startProductionServer,
   stopProductionServer,
 } from "./production-server";
-import { getDashboardSummary } from "./database/dashboard";
+import { getDashboardSummary, getDailySalesReport, getSalesAnalysisReport, SalesAnalysisGranularity } from "./database/dashboard";
 
 import { initializeDatabase } from "./database/database";
 
@@ -76,7 +76,9 @@ import {
   addCustomerBillPayment,
   deleteCustomerBill,
   getProductSalesSummary,
+  getCustomerBillSummary,
   type CustomerBillInput,
+  type CustomerBillSummary,
 } from "./database/customer-billing";
 const existingUserDataPath = join(app.getPath("appData"), "desktop");
 
@@ -971,7 +973,7 @@ function registerAuthHandlers() {
   (event, input: unknown) => {
     assertAuthenticated(event);
 
-    // මෙතැනට isOwner දාන්න
+    // Determine whether the current user is the owner.
     const isOwner = currentUser!.role === "OWNER";
 
     if (!isValidRepairBillInput(input, isOwner)) {
@@ -982,7 +984,7 @@ function registerAuthHandlers() {
     }
 
     try {
-      // මෙතැන නැවත const isOwner දාන්න එපා
+      // Do not declare const isOwner again here.
 
       const bill = createRepairBill(
         input,
@@ -1118,6 +1120,45 @@ function registerAuthHandlers() {
     }
   );
 
+  // CUSTOMER BILLING SUMMARY - OWNER ONLY
+
+  ipcMain.handle(
+    "customer-bills:summary",
+    (event, startDate: unknown, endDate: unknown) => {
+      assertOwner(event);
+
+      if (
+        typeof startDate !== "string" ||
+        typeof endDate !== "string" ||
+        startDate.length > 10 ||
+        endDate.length > 10
+      ) {
+        return {
+          success: false,
+          message: "Please select a valid summary date range.",
+        };
+      }
+
+      try {
+        const summary = getCustomerBillSummary(startDate, endDate);
+
+        return {
+          success: true,
+          summary,
+        };
+      } catch (error) {
+        console.error("Customer bill summary error:", error);
+
+        return {
+          success: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not load customer billing summary.",
+        };
+      }
+    }
+  );
   // CUSTOMER BILLING
 
   ipcMain.handle("customer-bills:list", (event) => {
@@ -1246,6 +1287,19 @@ function registerAuthHandlers() {
     assertOwner(event);
     return getDashboardSummary();
   });
+
+  ipcMain.handle("dashboard:daily-sales-report", (event) => {
+    assertOwner(event);
+    return getDailySalesReport();
+  });
+
+  ipcMain.handle(
+    "dashboard:sales-analysis",
+    (event, startDate: string, endDate: string, granularity: SalesAnalysisGranularity) => {
+      assertOwner(event);
+      return getSalesAnalysisReport(startDate, endDate, granularity);
+    }
+  );
 
   // CUSTOMER BILL DELETE - OWNER ONLY
 
