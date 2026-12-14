@@ -47,12 +47,41 @@ function getLocalDateString(date = new Date()) {
 }
 
 function formatDate(value: string) {
-  const date = new Date(value);
+  const isSqliteUtc =
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value);
+
+  const date = new Date(
+    isSqliteUtc ? value.replace(" ", "T") + "Z" : value
+  );
 
   if (Number.isNaN(date.getTime())) return value;
 
   return date.toLocaleString("en-LK", {
     dateStyle: "medium",
+    timeStyle: "short",
+  });
+}
+function formatDateOnly(value: string) {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) return value;
+
+  return date.toLocaleDateString("en-LK", {
+    dateStyle: "medium",
+  });
+}
+
+function formatTime(value: string) {
+  const isSqliteUtc =
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value);
+
+  const date = new Date(
+    isSqliteUtc ? value.replace(" ", "T") + "Z" : value
+  );
+
+  if (Number.isNaN(date.getTime())) return "";
+
+  return date.toLocaleTimeString("en-LK", {
     timeStyle: "short",
   });
 }
@@ -256,7 +285,7 @@ function printCustomerBill(bill: CustomerBillRecord) {
 
           <div class="bill-info">
             <div><span>Bill No:</span><strong>${escapeHtml(bill.billNumber)}</strong></div>
-            <div><span>Bill Date:</span><span>${escapeHtml(formatDate(bill.createdAt))}</span></div>
+            <div><span>Bill Date:</span><span>${escapeHtml(formatDateOnly(bill.createdAt))}</span></div>
           </div>
         </div>
 
@@ -1842,6 +1871,7 @@ setCart(updatedCart);
   <th>Bill Number</th>
   <th>Customer</th>
   <th>Date</th>
+  <th>Time</th>
   <th>Discount</th>
   <th>Total</th>
   <th>Paid</th>
@@ -1872,7 +1902,10 @@ setCart(updatedCart);
                     </td>
 
                     <td style={{ whiteSpace: "nowrap", fontSize: 12 }}>
-                      {formatDate(bill.createdAt)}
+                      {formatDateOnly(bill.createdAt)}
+                    </td>
+                    <td style={{ whiteSpace: "nowrap", fontSize: 12 }}>
+                      {formatTime(bill.createdAt)}
                     </td>
 
                     <td style={{ whiteSpace: "nowrap" }}>

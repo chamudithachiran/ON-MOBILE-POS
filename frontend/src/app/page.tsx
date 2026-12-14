@@ -47,6 +47,18 @@ import RepairManagement from "@/components/repair-management";
 import ProductsManagement from "@/components/products-management";
 import RepairBillingManagement from "@/components/repair-billing-management";
 import CustomerBillingManagement from "@/components/customer-billing-management";
+function formatPaymentDateTime(value: string) {
+  const isSqliteUtc =
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value);
+
+  const date = new Date(
+    isSqliteUtc ? value.replace(" ", "T") + "Z" : value
+  );
+
+  if (Number.isNaN(date.getTime())) return value;
+
+  return date.toLocaleString("en-LK");
+}
 
 
 function AuthScreen({
@@ -1716,7 +1728,7 @@ function Dashboard({
                   <td>{payment.source === "CUSTOMER_BILLING" ? "Customer Billing" : payment.source === "REPAIR_BILLING" ? "Repair Billing" : "Repair Advance"}</td>
                   <td>{payment.customerName}</td>
                   <td>{payment.device || "—"}</td>
-                  <td>{new Date(payment.createdAt.replace(" ", "T")).toLocaleString("en-LK")}</td>
+                  <td>{formatPaymentDateTime(payment.createdAt)}</td>
                   <td>{payment.paymentMethod}</td>
                   <td>{payment.receivedBy}</td>
                   <td className="amount-cell">{formatCurrency(payment.amount)}</td>
@@ -1862,9 +1874,7 @@ function Dashboard({
                   <td>{payment.customerName}</td>
                   <td>{payment.device || "—"}</td>
                   <td>
-                    {new Date(
-                      payment.createdAt.replace(" ", "T")
-                    ).toLocaleString("en-LK")}
+                    {formatPaymentDateTime(payment.createdAt)}
                   </td>
                   <td>{payment.paymentMethod}</td>
                   <td>{payment.receivedBy}</td>

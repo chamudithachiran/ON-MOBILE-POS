@@ -1600,6 +1600,7 @@ async function handleUploadPhoto(product: ProductRecord) {
           }}
         >
           <div
+            className="product-modal"
             style={{
               width: "100%",
               maxWidth: 400,
@@ -1632,6 +1633,7 @@ async function handleUploadPhoto(product: ProductRecord) {
             </label>
 
             <div
+              className="product-modal-actions"
               style={{
                 display: "flex",
                 justifyContent: "flex-end",

@@ -81,7 +81,12 @@ function getLocalDateString(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 function formatDate(value: string) {
-  const date = new Date(value);
+  const isSqliteUtc =
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value);
+
+  const date = new Date(
+    isSqliteUtc ? value.replace(" ", "T") + "Z" : value
+  );
 
   if (Number.isNaN(date.getTime())) return value;
 
