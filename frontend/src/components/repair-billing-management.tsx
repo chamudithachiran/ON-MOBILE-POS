@@ -142,7 +142,8 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
     0
   );
 
-  const productItemsHtml = `
+  const productItemsHtml = bill.items.length > 0
+    ? `
       <h2>Items</h2>
       <table>
         <thead>
@@ -153,11 +154,7 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
           </tr>
         </thead>
         <tbody>
-          <tr>
-            <td>Repair Service Charge</td>
-            <td>1</td>
-            <td class="amount">${escapeHtml(formatCurrency(bill.repairCharge))}</td>
-          </tr>
+
           ${bill.items
             .map(
               (item) => `
@@ -173,40 +170,10 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
             .join("")}
         </tbody>
       </table>
-    `;
-
-  const partsSubtotal = bill.parts.reduce(
-    (total, part) => total + part.lineTotal,
-    0
-  );
-
-  const replacementPartsHtml = bill.parts.length
-    ? `
-      <h2>Replacement Items</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>Item</th>
-            <th class="amount">Price</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${bill.parts
-            .map(
-              (part) => `
-                <tr>
-                  <td>${escapeHtml(part.productName)}</td>
-                  <td class="amount">
-                    ${escapeHtml(formatCurrency(part.lineTotal))}
-                  </td>
-                </tr>
-              `
-            )
-            .join("")}
-        </tbody>
-      </table>
     `
     : "";
+
+  const replacementPartsHtml = "";
 
   printWindow.document.open();
   printWindow.document.write(`
@@ -403,16 +370,7 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
               `
                        : ""
           }
-          ${
-            bill.parts.length > 0
-              ? `
-                <div>
-                  <span>Replacement Parts Subtotal</span>
-                  <strong>${escapeHtml(formatCurrency(partsSubtotal))}</strong>
-                </div>
-              `
-              : ""
-          }
+
           <div>
             <span>Gross Total</span>
             <strong>${escapeHtml(formatCurrency(bill.grossTotal))}</strong>
