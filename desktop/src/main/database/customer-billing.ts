@@ -417,10 +417,31 @@ WHERE id = ?
       throw new Error("Initial payment cannot exceed the bill total.");
     }
 
+    const sequence = db
+      .prepare(`
+        SELECT next_number
+        FROM bill_number_sequences
+        WHERE bill_type = 'CUSTOMER'
+      `)
+      .get() as { next_number: number } | undefined;
+
+    if (!sequence || !Number.isSafeInteger(sequence.next_number) || sequence.next_number < 1) {
+      throw new Error("Customer bill number sequence is not initialized correctly.");
+    }
+
+    const sequenceUpdate = db.prepare(`
+      UPDATE bill_number_sequences
+      SET next_number = next_number + 1
+      WHERE bill_type = 'CUSTOMER'
+        AND next_number = ?
+    `).run(sequence.next_number);
+
+    if (sequenceUpdate.changes !== 1) {
+      throw new Error("Could not allocate the next customer bill number.");
+    }
+
     const billId = randomUUID();
-    const billNumber = `CB-${Date.now()}-${randomUUID()
-      .slice(0, 6)
-      .toUpperCase()}`;
+    const billNumber = `CB-${String(sequence.next_number).padStart(4, "0")}`;
 
     db.prepare(`
       INSERT INTO customer_bills (
@@ -528,7 +549,7 @@ WHERE id = ?
     return billId;
   });
 
-  const billId = createTransaction();
+  const billId = createTransaction.immediate();
   const row = getBillRow(billId);
 
   if (!row) {

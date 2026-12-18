@@ -24,7 +24,6 @@ type RepairRecord = {
   customerPhone: string;
   device: string;
   issue: string;
-  estimatedCost: number;
   status: RepairStatus;
   createdAt: string;
   updatedAt: string;
@@ -35,7 +34,6 @@ type RepairInput = {
   customerPhone: string;
   device: string;
   issue: string;
-  estimatedCost: number;
 };
 
 const emptyForm: RepairInput = {
@@ -43,7 +41,6 @@ const emptyForm: RepairInput = {
   customerPhone: "",
   device: "",
   issue: "",
-  estimatedCost: 0,
 };
 
 const statusLabels: Record<RepairStatus, string> = {
@@ -129,7 +126,6 @@ export default function RepairManagement({
       customerPhone: repair.customerPhone,
       device: repair.device,
       issue: repair.issue,
-      estimatedCost: repair.estimatedCost,
     });
 
     setEditingId(repair.id);
@@ -156,11 +152,6 @@ export default function RepairManagement({
       !form.issue.trim()
     ) {
       setError("Please fill in all required fields.");
-      return;
-    }
-
-    if (!Number.isFinite(form.estimatedCost) || form.estimatedCost < 0) {
-      setError("Please enter a valid repair charge.");
       return;
     }
 
@@ -261,7 +252,6 @@ export default function RepairManagement({
         customerPhone: repair.customerPhone,
         device: repair.device,
         issue: repair.issue,
-        estimatedCost: repair.estimatedCost,
       };
 
       const result = await api.update(repair.id, input, status);
@@ -455,23 +445,6 @@ export default function RepairManagement({
                 />
               </label>
 
-              <label>
-                <span style={labelStyle}>Repair Charge (LKR)</span>
-                <input
-                  style={inputStyle}
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={form.estimatedCost}
-                  onChange={(event) =>
-                    setForm({
-                      ...form,
-                      estimatedCost: Number(event.target.value),
-                    })
-                  }
-                />
-              </label>
-
               <label style={{ gridColumn: "1 / -1" }}>
                 <span style={labelStyle}>Repair Issue *</span>
                 <textarea
@@ -582,7 +555,6 @@ export default function RepairManagement({
                   <th>Repair ID</th>
                   <th>Customer</th>
                   <th>Device / Issue</th>
-                  <th>Repair Charge</th>
                   <th>Status</th>
                   <th>Action</th>
                 </tr>
@@ -615,12 +587,6 @@ export default function RepairManagement({
                       >
                         {repair.issue}
                       </div>
-                    </td>
-
-                    <td style={{ whiteSpace: "nowrap" }}>
-                      LKR {repair.estimatedCost.toLocaleString("en-LK", {
-                        minimumFractionDigits: 2,
-                      })}
                     </td>
 
                     <td>

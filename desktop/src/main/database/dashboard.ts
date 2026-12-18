@@ -1,7 +1,75 @@
-﻿
+
 import { getDatabase } from "./database";
 
+type CombinedProfit = {
+  amount: number;
+  missingCostItemCount: number;
+};
+
+function getCombinedProfit(
+  startDate: string,
+  endDate: string
+): CombinedProfit {
+  const db = getDatabase();
+
+  const customer = db.prepare(`
+    SELECT
+      COALESCE(SUM(
+        CASE
+          WHEN i.cost_price_at_sale IS NOT NULL THEN
+            CASE
+              WHEN b.subtotal > 0 THEN
+                i.line_total -
+                (i.line_total * b.discount_amount / b.subtotal)
+              ELSE i.line_total
+            END - (i.quantity * i.cost_price_at_sale)
+          ELSE 0
+        END
+      ), 0) AS profit,
+      COUNT(
+        CASE WHEN i.cost_price_at_sale IS NULL THEN 1 END
+      ) AS missingCostItemCount
+    FROM customer_bills b
+    INNER JOIN customer_bill_items i ON i.bill_id = b.id
+    WHERE b.deleted_at IS NULL
+      AND date(b.created_at, 'localtime')
+          BETWEEN @startDate AND @endDate
+  `).get({ startDate, endDate }) as {
+    profit: number;
+    missingCostItemCount: number;
+  };
+
+  const repair = db.prepare(`
+    SELECT COALESCE(SUM(
+      b.total_amount -
+      COALESCE((
+        SELECT SUM(i.quantity * i.cost_price_at_sale)
+        FROM repair_bill_items i
+        WHERE i.bill_id = b.id
+      ), 0) -
+      COALESCE((
+        SELECT SUM(p.quantity * p.cost_price_at_sale)
+        FROM repair_bill_parts p
+        WHERE p.bill_id = b.id
+      ), 0)
+    ), 0) AS profit
+    FROM repair_bills b
+    WHERE b.deleted_at IS NULL
+      AND date(b.created_at, 'localtime')
+          BETWEEN @startDate AND @endDate
+  `).get({ startDate, endDate }) as {
+    profit: number;
+  };
+
+  return {
+    amount: Number(customer.profit) + Number(repair.profit),
+    missingCostItemCount: Number(customer.missingCostItemCount),
+  };
+}
+
 export type DashboardSummary = {
+  todayProfit: number;
+  todayProfitMissingCostItemCount: number;
   todaySales: number;
   monthlySales: number;  activeRepairs: number;
   completedRepairsToday: number;
@@ -43,7 +111,6 @@ export type DashboardSummary = {
       | "REPAIRING"
       | "WAITING FOR PARTS"
       | "COMPLETED";
-    estimatedCost: number;
     createdAt: string;
   }[];
 };
@@ -94,15 +161,15 @@ export function getDailySalesReport(): DailySalesReport {
       p.id AS id,
       'REPAIR_BILLING' AS source,
       b.bill_number AS reference,
-      r.customer_name AS customerName,
-      r.device AS device,
+      COALESCE(NULLIF(b.customer_name, ''), r.customer_name, '') AS customerName,
+      COALESCE(NULLIF(b.device, ''), r.device, '') AS device,
       p.amount AS amount,
       p.payment_method AS paymentMethod,
       u.username AS receivedBy,
       p.created_at AS createdAt
     FROM repair_bill_payments p
     INNER JOIN repair_bills b ON b.id = p.bill_id
-    INNER JOIN repairs r ON r.id = b.repair_id
+    LEFT JOIN repairs r ON r.id = b.repair_id
     INNER JOIN users u ON u.id = p.received_by_user_id
     WHERE b.deleted_at IS NULL
       AND date(p.created_at, 'localtime') = date('now', 'localtime')
@@ -155,6 +222,16 @@ export function getDailySalesReport(): DailySalesReport {
   };
 }
 export function getDashboardSummary(): DashboardSummary {
+  const todayDate = getDatabase()
+    .prepare("SELECT date('now', 'localtime') AS today")
+    .get() as { today: string };
+
+  const profit = getCombinedProfit(todayDate.today, todayDate.today);
+
+  const todayProfitData = {
+    todayProfit: profit.amount,
+    todayProfitMissingCostItemCount: profit.missingCostItemCount,
+  };
   const db = getDatabase();
 
   
@@ -402,7 +479,6 @@ export function getDashboardSummary(): DashboardSummary {
       device,
       issue,
       status,
-      estimated_cost AS estimatedCost,
       created_at AS createdAt
     FROM repairs
     WHERE deleted_at IS NULL
@@ -411,6 +487,7 @@ export function getDashboardSummary(): DashboardSummary {
   `).all() as DashboardSummary["recentRepairs"];
 
   return {
+    ...todayProfitData,
     todaySales: Number(sales.total ?? 0),
     monthlySales: Number(monthlySales.total ?? 0),
 
@@ -459,6 +536,8 @@ export function getDashboardSummary(): DashboardSummary {
 export type SalesAnalysisGranularity = "DAILY" | "WEEKLY" | "MONTHLY";
 
 export type SalesAnalysisReport = {
+  allProfit: number;
+  allProfitMissingCostItemCount: number;
   startDate: string;
   endDate: string;
   granularity: SalesAnalysisGranularity;
@@ -516,15 +595,15 @@ export function getSalesAnalysisReport(
       p.id AS id,
       'REPAIR_BILLING' AS source,
       b.bill_number AS reference,
-      r.customer_name AS customerName,
-      r.device AS device,
+      COALESCE(NULLIF(b.customer_name, ''), r.customer_name, '') AS customerName,
+      COALESCE(NULLIF(b.device, ''), r.device, '') AS device,
       p.amount AS amount,
       p.payment_method AS paymentMethod,
       u.username AS receivedBy,
       p.created_at AS createdAt
     FROM repair_bill_payments p
     INNER JOIN repair_bills b ON b.id = p.bill_id
-    INNER JOIN repairs r ON r.id = b.repair_id
+    LEFT JOIN repairs r ON r.id = b.repair_id
     INNER JOIN users u ON u.id = p.received_by_user_id
     WHERE b.deleted_at IS NULL
       AND date(p.created_at, 'localtime') BETWEEN @startDate AND @endDate
@@ -625,6 +704,8 @@ export function getSalesAnalysisReport(
     )
   `).get() as { total: number };
 
+  const combinedProfit = getCombinedProfit(startDate, endDate);
+
   const buckets = new Map<string, number>();
 
   for (const payment of payments) {
@@ -670,6 +751,8 @@ export function getSalesAnalysisReport(
     endDate,
     granularity,
     ...totals,
+    allProfit: combinedProfit.amount,
+    allProfitMissingCostItemCount: combinedProfit.missingCostItemCount,
     todaySales: Number(today.total ?? 0),
     monthlySales: Number(month.total ?? 0),
     trend,

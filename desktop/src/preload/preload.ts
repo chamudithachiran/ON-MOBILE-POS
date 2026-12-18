@@ -1,4 +1,4 @@
-﻿
+
 import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("desktop", {
@@ -81,7 +81,6 @@ contextBridge.exposeInMainWorld("desktop", {
         customerPhone: string;
         device: string;
         issue: string;
-        estimatedCost: number;
       },
       advancePayment?: {
         amount: number;
@@ -105,7 +104,6 @@ contextBridge.exposeInMainWorld("desktop", {
         customerPhone: string;
         device: string;
         issue: string;
-        estimatedCost: number;
       },
       status:
         | "RECEIVED"
@@ -158,14 +156,21 @@ contextBridge.exposeInMainWorld("desktop", {
 
 
     create: (input: {
-      repairId: string;
+      repairId?: string | null;
+      repairCharge: number;
+      customerName: string;
+      customerPhone: string;
+      device: string;
+      issue: string;
       items: {
         productId: string;
         quantity: number;
       }[];
-     parts: {
+      parts: {
         productName: string;
         unitPrice: number;
+        repairProductId?: string;
+        quantity?: number;
       }[];
       discountAmount: number;
       initialPayment: number;
@@ -310,5 +315,62 @@ dashboard: {
 
     getPhoto: (productId: string) =>
       ipcRenderer.invoke("products:get-photo", productId),
+  },
+
+  // REPAIR PRODUCTS: BILLING ACCESS AND OWNER-ONLY INVENTORY MANAGEMENT
+  repairProductCategories: {
+    list: () =>
+      ipcRenderer.invoke("repair-product-categories:list"),
+
+    create: (name: string) =>
+      ipcRenderer.invoke("repair-product-categories:create", name),
+
+    update: (id: string, name: string) =>
+      ipcRenderer.invoke("repair-product-categories:update", id, name),
+  },
+
+  repairProducts: {
+    summary: (filters: {
+      startDate: string;
+      endDate: string;
+      categoryId: string;
+    }) =>
+      ipcRenderer.invoke("repair-products:summary", filters),
+
+
+    billingList: () =>
+      ipcRenderer.invoke("repair-products:billing-list"),
+
+    list: (search?: string) =>
+      ipcRenderer.invoke("repair-products:list", search),
+
+    create: (input: {
+      categoryId: string;
+      partName: string;
+      brandModel: string;
+      costPrice: number;
+      sellingPrice: number;
+      stockQuantity: number;
+    }) =>
+      ipcRenderer.invoke("repair-products:create", input),
+
+    update: (
+      id: string,
+      input: {
+        categoryId: string;
+        partName: string;
+        brandModel: string;
+        costPrice: number;
+        sellingPrice: number;
+        stockQuantity: number;
+      }
+    ) =>
+      ipcRenderer.invoke("repair-products:update", id, input),
+
+    updateStock: (id: string, quantity: number) =>
+      ipcRenderer.invoke("repair-products:update-stock", id, quantity),
+
+    delete: (productId: string) =>
+      ipcRenderer.invoke("repair-products:delete", productId),
   },
 });

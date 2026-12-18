@@ -60,6 +60,21 @@ import {
 } from "./database/products";
 
 import {
+  listRepairProducts,
+  createRepairProduct,
+  updateRepairProduct,
+  updateRepairProductStock,
+  deleteRepairProduct,
+  type RepairProductInput,
+} from "./database/repair-products";
+
+import {
+  listRepairProductCategories,
+  createRepairProductCategory,
+  updateRepairProductCategory,
+} from "./database/repair-product-categories";
+
+import {
   createRepairBill,
   listRepairBills,
   addRepairBillPayment,
@@ -80,6 +95,7 @@ import {
   type CustomerBillInput,
   type CustomerBillSummary,
 } from "./database/customer-billing";
+import { getRepairProductSalesSummary } from "./database/repair-product-summary";
 const existingUserDataPath = join(app.getPath("appData"), "desktop");
 
 mkdirSync(existingUserDataPath, { recursive: true });
@@ -175,11 +191,7 @@ function isValidRepairInput(
     input.device.trim().length <= 150 &&
     typeof input.issue === "string" &&
     input.issue.trim().length > 0 &&
-    input.issue.trim().length <= 1000 &&
-    typeof input.estimatedCost === "number" &&
-    Number.isFinite(input.estimatedCost) &&
-    input.estimatedCost >= 0 &&
-    input.estimatedCost <= 1000000000
+    input.issue.trim().length <= 1000
   );
 }
 
@@ -239,6 +251,40 @@ function isValidProductInput(
 }
 
 
+// REPAIR PRODUCT VALIDATION
+
+function isValidRepairProductInput(
+  value: unknown
+): value is RepairProductInput {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const input = value as Record<string, unknown>;
+
+  return (
+    typeof input.categoryId === "string" &&
+    input.categoryId.trim().length > 0 &&
+    input.categoryId.length <= 50 &&
+    typeof input.partName === "string" &&
+    input.partName.trim().length > 0 &&
+    input.partName.trim().length <= 150 &&
+    typeof input.brandModel === "string" &&
+    input.brandModel.length <= 150 &&
+    typeof input.costPrice === "number" &&
+    Number.isFinite(input.costPrice) &&
+    input.costPrice >= 0 &&
+    input.costPrice <= 1000000000 &&
+    typeof input.sellingPrice === "number" &&
+    Number.isFinite(input.sellingPrice) &&
+    input.sellingPrice >= input.costPrice &&
+    input.sellingPrice <= 1000000000 &&
+    typeof input.stockQuantity === "number" &&
+    Number.isSafeInteger(input.stockQuantity) &&
+    input.stockQuantity >= 0 &&
+    input.stockQuantity <= 1000000000
+  );
+}
 // PAYMENT VALIDATION
 
 function isValidPaymentMethod(
@@ -295,9 +341,30 @@ function isValidRepairBillInput(
   const input = value as Record<string, unknown>;
 
   if (
-    typeof input.repairId !== "string" ||
-    input.repairId.trim().length === 0 ||
-    input.repairId.length > 50 ||
+    (
+      input.repairId !== undefined &&
+      input.repairId !== null &&
+      (
+        typeof input.repairId !== "string" ||
+        !input.repairId.trim() ||
+        input.repairId.length > 50
+      )
+    ) ||
+    typeof input.repairCharge !== "number" ||
+    !Number.isFinite(input.repairCharge) ||
+    input.repairCharge < 0 ||
+    input.repairCharge > 1000000000 ||
+    typeof input.customerName !== "string" ||
+    typeof input.customerPhone !== "string" ||
+    typeof input.device !== "string" ||
+    typeof input.issue !== "string" ||
+    (
+      input.repairId == null &&
+      (
+        !input.customerName.trim() ||
+        !input.issue.trim()
+      )
+    ) ||
     !Array.isArray(input.items) ||
     !Array.isArray(input.parts) ||
     input.parts.length > 100 ||
@@ -312,6 +379,8 @@ function isValidRepairBillInput(
   ) {
     return false;
   }
+
+
 
   for (const item of input.items) {
     if (!item || typeof item !== "object") {
@@ -348,6 +417,25 @@ function isValidRepairBillInput(
       replacementPart.unitPrice < 0 ||
       replacementPart.unitPrice > 1000000000
     ) {
+      return false;
+    }
+  }
+
+  for (const part of input.parts) {
+    const replacementPart = part as Record<string, unknown>;
+
+    if (replacementPart.repairProductId !== undefined) {
+      if (
+        typeof replacementPart.repairProductId !== "string" ||
+        replacementPart.repairProductId.trim().length === 0 ||
+        replacementPart.repairProductId.length > 50 ||
+        typeof replacementPart.quantity !== "number" ||
+        !Number.isSafeInteger(replacementPart.quantity) ||
+        replacementPart.quantity <= 0
+      ) {
+        return false;
+      }
+    } else if (replacementPart.quantity !== undefined) {
       return false;
     }
   }
@@ -901,7 +989,6 @@ function registerAuthHandlers() {
         customerPhone: repair.customerPhone,
         device: repair.device,
         issue: repair.issue,
-        estimatedCost: repair.estimatedCost,
         status: repair.status,
         createdAt: repair.createdAt,
         updatedAt: repair.updatedAt,
@@ -1375,6 +1462,36 @@ function registerAuthHandlers() {
     }
   );
 
+  // Owner-only Repair Product Sales & Stock Summary.
+  ipcMain.handle(
+    "repair-products:summary",
+    (event, filters: unknown) => {
+      assertOwner(event);
+
+      if (
+        !filters ||
+        typeof filters !== "object" ||
+        !("startDate" in filters) ||
+        !("endDate" in filters) ||
+        !("categoryId" in filters) ||
+        typeof filters.startDate !== "string" ||
+        typeof filters.endDate !== "string" ||
+        typeof filters.categoryId !== "string" ||
+        filters.startDate.length !== 10 ||
+        filters.endDate.length !== 10 ||
+        filters.categoryId.length > 50
+      ) {
+        throw new Error("Invalid repair product summary filters.");
+      }
+
+      return getRepairProductSalesSummary(
+        filters.startDate,
+        filters.endDate,
+        filters.categoryId
+      );
+    }
+  );
+
   ipcMain.handle("products:list", (event, search: unknown) => {
     assertAuthenticated(event);
 
@@ -1560,6 +1677,231 @@ ipcMain.handle(
   }
 );
 
+ipcMain.handle("repair-product-categories:list", (event) => {
+  assertAuthenticated(event);
+  return listRepairProductCategories();
+});
+
+ipcMain.handle("repair-product-categories:create", (event, name: unknown) => {
+  assertOwner(event);
+
+  if (typeof name !== "string" || name.length > 100) {
+    return {
+      success: false,
+      message: "Please enter a valid category name.",
+    };
+  }
+
+  try {
+    const category = createRepairProductCategory(name);
+
+    return {
+      success: true,
+      category,
+      message: "Category added successfully.",
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: error instanceof Error
+        ? error.message
+        : "Could not create category.",
+    };
+  }
+});
+
+ipcMain.handle("repair-product-categories:update", (event, id: unknown, name: unknown) => {
+  assertOwner(event);
+
+  if (
+    typeof id !== "string" ||
+    id.trim().length === 0 ||
+    id.length > 50 ||
+    typeof name !== "string" ||
+    name.length > 100
+  ) {
+    return {
+      success: false,
+      message: "Please enter valid category details.",
+    };
+  }
+
+  try {
+    const category = updateRepairProductCategory(id.trim(), name);
+
+    return {
+      success: true,
+      category,
+      message: "Category updated successfully.",
+    };
+  } catch (error) {
+    return {
+      success: false,
+      message: error instanceof Error
+        ? error.message
+        : "Could not update category.",
+    };
+  }
+});
+
+ipcMain.handle("repair-products:billing-list", (event) => {
+  assertAuthenticated(event);
+
+  return listRepairProducts("").map((product) => ({
+    id: product.id,
+    productCode: product.productCode,
+    categoryId: product.categoryId,
+    partName: product.partName,
+    brandModel: product.brandModel,
+    sellingPrice: product.sellingPrice,
+    stockQuantity: product.stockQuantity,
+  }));
+});
+
+ipcMain.handle("repair-products:list", (event, search: unknown) => {
+  assertOwner(event);
+
+  if (
+    search !== undefined &&
+    (typeof search !== "string" || search.length > 150)
+  ) {
+    return [];
+  }
+
+  return listRepairProducts(typeof search === "string" ? search : "");
+});
+
+ipcMain.handle("repair-products:create", (event, input: unknown) => {
+  assertOwner(event);
+
+  if (!isValidRepairProductInput(input)) {
+    return {
+      success: false,
+      message: "Please enter valid repair product details.",
+    };
+  }
+
+  try {
+    const product = createRepairProduct(input);
+    notifyDashboardUpdated();
+
+    return {
+      success: true,
+      product,
+      message: "Repair product added successfully.",
+    };
+  } catch (error) {
+    console.error("Create repair product error:", error);
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : "Could not save repair product.",
+    };
+  }
+});
+
+ipcMain.handle("repair-products:update", (event, id: unknown, input: unknown) => {
+  assertOwner(event);
+
+  if (
+    typeof id !== "string" ||
+    id.trim().length === 0 ||
+    id.length > 50 ||
+    !isValidRepairProductInput(input)
+  ) {
+    return {
+      success: false,
+      message: "Please enter valid repair product details.",
+    };
+  }
+
+  try {
+    const product = updateRepairProduct(id.trim(), input);
+    notifyDashboardUpdated();
+
+    return {
+      success: true,
+      product,
+      message: "Repair product updated successfully.",
+    };
+  } catch (error) {
+    console.error("Update repair product error:", error);
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : "Could not update repair product.",
+    };
+  }
+});
+
+ipcMain.handle("repair-products:update-stock", (event, id: unknown, quantity: unknown) => {
+  assertOwner(event);
+
+  if (
+    typeof id !== "string" ||
+    id.trim().length === 0 ||
+    id.length > 50 ||
+    typeof quantity !== "number" ||
+    !Number.isSafeInteger(quantity) ||
+    quantity < 0 ||
+    quantity > 1000000000
+  ) {
+    return {
+      success: false,
+      message: "Please enter a valid stock quantity.",
+    };
+  }
+
+  try {
+    const product = updateRepairProductStock(id.trim(), quantity);
+    notifyDashboardUpdated();
+
+    return {
+      success: true,
+      product,
+      message: "Repair product stock updated successfully.",
+    };
+  } catch (error) {
+    console.error("Update repair product stock error:", error);
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : "Could not update repair product stock.",
+    };
+  }
+});
+
+ipcMain.handle("repair-products:delete", (event, productId: unknown) => {
+  assertOwner(event);
+
+  if (
+    typeof productId !== "string" ||
+    productId.trim().length === 0 ||
+    productId.length > 50
+  ) {
+    return {
+      success: false,
+      message: "Invalid repair product ID.",
+    };
+  }
+
+  try {
+    if (!currentUser?.id) {
+      throw new Error("Authenticated owner not found.");
+    }
+
+    deleteRepairProduct(productId.trim(), currentUser.id);
+    notifyDashboardUpdated();
+
+    return {
+      success: true,
+      message: "Repair product deleted successfully.",
+    };
+  } catch (error) {
+    console.error("Delete repair product error:", error);
+    return {
+      success: false,
+      message: error instanceof Error ? error.message : "Could not delete repair product.",
+    };
+  }
+});
 ipcMain.handle("products:upload-photo", async (event, productId: unknown) => {
   assertOwner(event);
 

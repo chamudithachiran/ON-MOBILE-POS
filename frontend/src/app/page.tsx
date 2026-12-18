@@ -45,6 +45,7 @@ import {
 } from "recharts";
 import RepairManagement from "@/components/repair-management";
 import ProductsManagement from "@/components/products-management";
+import RepairProductsManagement from "@/components/repair-products-management";
 import RepairBillingManagement from "@/components/repair-billing-management";
 import CustomerBillingManagement from "@/components/customer-billing-management";
 function formatPaymentDateTime(value: string) {
@@ -1257,6 +1258,7 @@ function Dashboard({
     { label: "Dashboard", icon: LayoutDashboard },
     { label: "Repair Management", icon: Wrench },
     { label: "Products / Items", icon: Package },
+    { label: "Repair Products", icon: Package },
     { label: "Repair Billing", icon: Receipt },
     { label: "Customer Billing", icon: ShoppingCart },
     { label: "Employee Management", icon: Users },
@@ -1490,6 +1492,8 @@ function Dashboard({
           <EmployeeManagement />
         ) : activeModule === "Repair Management" && isOwner ? (
   <RepairManagement isOwner={isOwner} />
+        ) : activeModule === "Repair Products" && isOwner ? (
+          <RepairProductsManagement isOwner={isOwner} />
         ) : activeModule === "Products / Items" ? (
           <ProductsManagement isOwner={isOwner} />
         ) : activeModule === "Repair Billing" ? (
@@ -1587,6 +1591,31 @@ function Dashboard({
         <strong className="stat-value">{formatCurrency(salesAnalysisReport?.totalReceived ?? 0)}</strong>
         <div className="stat-bottom">Selected date range</div>
       </div>
+      <div className="stat-card">
+        <div className="stat-top">
+          All Profit
+          <div className="stat-icon green">
+            <TrendingUp size={19} />
+          </div>
+        </div>
+        <strong className="stat-value">
+          {salesAnalysisLoading
+            ? "Loading..."
+            : salesAnalysisError || !salesAnalysisReport
+              ? "Not available"
+              : formatCurrency(salesAnalysisReport.allProfit)}
+        </strong>
+        <div className="stat-bottom">
+          Selected date range bill profit
+        </div>
+        {!salesAnalysisLoading && !salesAnalysisError &&
+          (salesAnalysisReport?.allProfitMissingCostItemCount ?? 0) > 0 && (
+            <div style={{ color: "#b45309", fontSize: 11, marginTop: 6 }}>
+              Partial profit: historical cost data missing
+            </div>
+          )}
+      </div>
+
       <div className="stat-card">
         <div className="stat-top">Today's Sales<div className="stat-icon green"><CalendarDays size={19} /></div></div>
         <strong className="stat-value">{formatCurrency(salesAnalysisReport?.todaySales ?? 0)}</strong>
@@ -2002,6 +2031,30 @@ function Dashboard({
                   Payments received today
                 </div>
               </button>
+
+              <div className="stat-card">
+                <div className="stat-top">
+                  Today Profit
+                  <div className="stat-icon green">
+                    <TrendingUp size={19} />
+                  </div>
+                </div>
+                <strong className="stat-value">
+                  {dashboardLoading && !dashboardSummary
+                    ? "Loading..."
+                    : dashboardSummary
+                      ? formatCurrency(dashboardSummary.todayProfit)
+                      : "Not available"}
+                </strong>
+                <div className="stat-bottom">
+                  Today's bill profit
+                </div>
+                {(dashboardSummary?.todayProfitMissingCostItemCount ?? 0) > 0 && (
+                  <div style={{ color: "#b45309", fontSize: 11, marginTop: 6 }}>
+                    Partial profit: historical cost data missing
+                  </div>
+                )}
+              </div>
 
               <div className="stat-card">
                 <div className="stat-top">
@@ -2466,7 +2519,6 @@ function Dashboard({
                       <th>DEVICE</th>
                       <th>ISSUE</th>
                       <th>STATUS</th>
-                      <th>AMOUNT</th>
                       <th />
                     </tr>
                   </thead>
@@ -2507,7 +2559,6 @@ function Dashboard({
                           </span>
                         </td>
 
-                        <td className="amount-cell">{formatCurrency(repair.estimatedCost)}</td>
 
                         <td>
                           <button
@@ -2522,7 +2573,7 @@ function Dashboard({
 
                     {filteredRepairs.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="empty-row">
+                        <td colSpan={6} className="empty-row">
                           {dashboardLoading && !dashboardSummary
                             ? "Loading recent repairs..."
                             : "No matching repair records found."}

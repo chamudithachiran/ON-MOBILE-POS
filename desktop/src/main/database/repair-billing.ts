@@ -25,14 +25,17 @@ export type RepairBillItemRecord = {
 };
 
 export type RepairBillPartInput = {
-  productName: string;
-  unitPrice: number;
+  productName?: string;
+  unitPrice?: number;
+  repairProductId?: string;
+  quantity?: number;
 };
 
 export type RepairBillPartRecord = {
   id: string;
   partType: "STOCK" | "EXTERNAL";
   productId: string | null;
+  repairProductId?: string | null;
   productCode: string;
   productName: string;
   costPrice?: number;
@@ -42,7 +45,12 @@ export type RepairBillPartRecord = {
 };
 
 export type RepairBillInput = {
-  repairId: string;
+  repairId?: string | null;
+  repairCharge: number;
+  customerName: string;
+  customerPhone: string;
+  device: string;
+  issue: string;
   items: RepairBillItemInput[];
   parts: RepairBillPartInput[];
   discountAmount: number;
@@ -63,7 +71,7 @@ export type RepairBillPayment = {
 export type RepairBillRecord = {
   id: string;
   billNumber: string;
-  repairId: string;
+  repairId: string | null;
   repairCharge: number;
   grossTotal: number;
   totalAmount: number;
@@ -84,14 +92,14 @@ export type RepairBillRecord = {
     | "RECEIVED"
     | "REPAIRING"
     | "WAITING FOR PARTS"
-    | "COMPLETED";
+    | "COMPLETED" | null;
   payments: RepairBillPayment[];
 };
 
 type BillRow = {
   id: string;
   bill_number: string;
-  repair_id: string;
+  repair_id: string | null;
   repair_charge: number;
   total_amount: number;
   discount_amount: number;
@@ -287,6 +295,7 @@ function getRepairBillParts(
         id,
         part_type,
         product_id,
+        repair_product_id,
         product_code,
         product_name,
         cost_price_at_sale,
@@ -301,6 +310,7 @@ function getRepairBillParts(
       id: string;
       part_type: "STOCK" | "EXTERNAL";
       product_id: string | null;
+      repair_product_id: string | null;
       product_code: string;
       product_name: string;
       cost_price_at_sale: number;
@@ -313,6 +323,7 @@ function getRepairBillParts(
     id: part.id,
     partType: part.part_type,
     productId: part.product_id,
+    repairProductId: part.repair_product_id,
     productCode: part.product_code,
     productName: part.product_name,
     ...(isOwner
@@ -328,12 +339,21 @@ function getBillRow(billId: string): BillRow | undefined {
   return getDatabase()
     .prepare(`
       SELECT
-        b.*,
-        r.customer_name,
-        r.customer_phone,
-        r.device,
-        r.issue,
-        r.status AS repair_status,
+        b.id,
+        b.bill_number,
+        b.repair_id,
+        b.repair_charge,
+        b.total_amount,
+        b.discount_amount,
+        b.created_by_user_id,
+        b.created_at,
+        b.updated_at,
+        b.deleted_at,
+        COALESCE(NULLIF(b.customer_name, ''), r.customer_name, '') AS customer_name,
+        COALESCE(NULLIF(b.customer_phone, ''), r.customer_phone, '') AS customer_phone,
+        COALESCE(NULLIF(b.device, ''), r.device, '') AS device,
+        COALESCE(NULLIF(b.issue, ''), r.issue, '') AS issue,
+        COALESCE(r.status, b.repair_status) AS repair_status,
         COALESCE(
           (
             SELECT SUM(p.amount)
@@ -343,7 +363,7 @@ function getBillRow(billId: string): BillRow | undefined {
           0
         ) AS paid_amount
       FROM repair_bills b
-      INNER JOIN repairs r ON r.id = b.repair_id
+      LEFT JOIN repairs r ON r.id = b.repair_id
       WHERE b.id = ?
     `)
     .get(billId) as BillRow | undefined;
@@ -357,12 +377,21 @@ export function listRepairBills(
 ): RepairBillRecord[] {
   const query = `
     SELECT
-      b.*,
-      r.customer_name,
-      r.customer_phone,
-      r.device,
-      r.issue,
-      r.status AS repair_status,
+      b.id,
+        b.bill_number,
+        b.repair_id,
+        b.repair_charge,
+        b.total_amount,
+        b.discount_amount,
+        b.created_by_user_id,
+        b.created_at,
+        b.updated_at,
+        b.deleted_at,
+        COALESCE(NULLIF(b.customer_name, ''), r.customer_name, '') AS customer_name,
+        COALESCE(NULLIF(b.customer_phone, ''), r.customer_phone, '') AS customer_phone,
+        COALESCE(NULLIF(b.device, ''), r.device, '') AS device,
+        COALESCE(NULLIF(b.issue, ''), r.issue, '') AS issue,
+        COALESCE(r.status, b.repair_status) AS repair_status,
       COALESCE(
         (
           SELECT SUM(p.amount)
@@ -372,7 +401,7 @@ export function listRepairBills(
         0
       ) AS paid_amount
     FROM repair_bills b
-    INNER JOIN repairs r ON r.id = b.repair_id
+    LEFT JOIN repairs r ON r.id = b.repair_id
     WHERE b.deleted_at IS NULL
     ORDER BY b.created_at DESC
   `;
@@ -392,6 +421,7 @@ export function createRepairBill(
   validateAmount(input.discountAmount, "discount amount");
   validateAmount(input.initialPayment, "initial payment");
 
+
   if (!Array.isArray(input.items)) {
     throw new Error("Invalid product items.");
   }
@@ -401,11 +431,25 @@ export function createRepairBill(
   }
 
   for (const part of input.parts) {
-    if (
-      !part ||
+    if (!part || typeof part !== "object") {
+      throw new Error("Invalid replacement item.");
+    }
+
+    if (part.repairProductId !== undefined) {
+      if (
+        typeof part.repairProductId !== "string" ||
+        !part.repairProductId.trim() ||
+        part.repairProductId.length > 50 ||
+        !Number.isSafeInteger(part.quantity) ||
+        (part.quantity ?? 0) <= 0
+      ) {
+        throw new Error("Invalid repair product or quantity.");
+      }
+    } else if (
       typeof part.productName !== "string" ||
       !part.productName.trim() ||
       part.productName.trim().length > 150 ||
+      typeof part.unitPrice !== "number" ||
       !Number.isFinite(part.unitPrice) ||
       part.unitPrice < 0 ||
       part.unitPrice > 1000000000
@@ -433,27 +477,62 @@ export function createRepairBill(
   const db = getDatabase();
 
   const createBillTransaction = db.transaction(() => {
-      const repair = db
-      .prepare("SELECT id, status, estimated_cost FROM repairs WHERE id = ?")
-      .get(input.repairId) as {
-        id: string;
-        status: string;
-        estimated_cost: number;
-      } | undefined;
+    const repairId = input.repairId ?? null;
+    const repairCharge = input.repairCharge;
 
-    if (!repair) {
+    validateAmount(repairCharge, "repair charge");
+
+    if (repairCharge > 1000000000) {
+      throw new Error("Invalid repair charge.");
+    }
+
+    if (
+      repairId !== null &&
+      (typeof repairId !== "string" || !repairId.trim())
+    ) {
+      throw new Error("Invalid repair ID.");
+    }
+
+    const repair = repairId === null
+      ? undefined
+      : db.prepare(`
+          SELECT id, customer_name, customer_phone,
+                 device, issue, status
+          FROM repairs
+          WHERE id = ?
+        `).get(repairId) as {
+          id: string;
+          customer_name: string;
+          customer_phone: string;
+          device: string;
+          issue: string;
+          status: RepairBillRecord["repairStatus"];
+        } | undefined;
+
+    if (repairId !== null && !repair) {
       throw new Error("Repair record not found.");
-        }
+    }
 
-    const repairCharge = Number(repair.estimated_cost || 0);
-    validateAmount(repairCharge, "repair estimated cost");
+    if (repairId !== null) {
+      const existingBill = db
+        .prepare("SELECT id FROM repair_bills WHERE repair_id = ?")
+        .get(repairId);
 
-    const existingBill = db
-      .prepare("SELECT id FROM repair_bills WHERE repair_id = ?")
-      .get(input.repairId);
+      if (existingBill) {
+        throw new Error("A bill already exists for this repair.");
+      }
+    }
 
-    if (existingBill) {
-      throw new Error("A bill already exists for this repair.");
+    const customerName = repair?.customer_name ?? input.customerName;
+    const customerPhone = repair?.customer_phone ?? input.customerPhone;
+    const device = repair?.device ?? input.device;
+    const issue = repair?.issue ?? input.issue;
+    const repairStatus = repair?.status ?? null;
+
+    for (const value of [customerName, issue]) {
+      if (typeof value !== "string" || !value.trim()) {
+        throw new Error("Please enter customer name and issue.");
+      }
     }
 
     // Combine repeated product IDs safely.
@@ -543,26 +622,69 @@ export function createRepairBill(
       });
     }
 
-        const selectedParts: {
+    const selectedParts: {
       partType: "EXTERNAL";
       productId: null;
+      repairProductId: string | null;
       productCode: string;
       productName: string;
       costPrice: number;
       unitPrice: number;
       quantity: number;
-    }[] = input.parts.map((part) => ({
-      partType: "EXTERNAL",
-      productId: null,
-      productCode: "",
-      productName: part.productName.trim(),
-      costPrice: 0,
-      unitPrice: part.unitPrice,
-      quantity: 1,
-    }));
+    }[] = input.parts.map((part) => {
+      if (part.repairProductId) {
+        const repairProduct = db.prepare(`
+          SELECT id, product_code, part_name, cost_price,
+                 selling_price, stock_quantity
+          FROM repair_products
+          WHERE id = ? AND deleted_at IS NULL
+        `).get(part.repairProductId) as {
+          id: string;
+          product_code: string;
+          part_name: string;
+          cost_price: number;
+          selling_price: number;
+          stock_quantity: number;
+        } | undefined;
+
+        if (!repairProduct) {
+          throw new Error("Repair product not found.");
+        }
+
+        const quantity = part.quantity ?? 0;
+
+        if (quantity > repairProduct.stock_quantity) {
+          throw new Error(
+            `Insufficient stock for ${repairProduct.part_name}. Available: ${repairProduct.stock_quantity}.`
+          );
+        }
+
+        return {
+          partType: "EXTERNAL",
+          productId: null,
+          repairProductId: repairProduct.id,
+          productCode: repairProduct.product_code,
+          productName: repairProduct.part_name,
+          costPrice: repairProduct.cost_price,
+          unitPrice: repairProduct.selling_price,
+          quantity,
+        };
+      }
+
+      return {
+        partType: "EXTERNAL",
+        productId: null,
+        repairProductId: null,
+        productCode: "",
+        productName: part.productName!.trim(),
+        costPrice: 0,
+        unitPrice: part.unitPrice!,
+        quantity: 1,
+      };
+    });
 
     const partsSubtotal = selectedParts.reduce(
-      (total, part) => total + part.unitPrice,
+      (total, part) => total + part.unitPrice * part.quantity,
       0
     );
 
@@ -614,17 +736,27 @@ export function createRepairBill(
         repair_charge,
         total_amount,
         discount_amount,
-        created_by_user_id
+        created_by_user_id,
+        customer_name,
+        customer_phone,
+        device,
+        issue,
+        repair_status
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       billId,
       billNumber,
-      input.repairId,
+      repairId,
       repairCharge,
       totalAmount,
       discountAmount,
-      userId
+      userId,
+      customerName.trim(),
+      customerPhone.trim(),
+      device.trim(),
+      issue.trim(),
+      repairStatus
     );
 
     const insertItem = db.prepare(`
@@ -643,20 +775,21 @@ export function createRepairBill(
     `);
 
     const insertPart = db.prepare(`
-  INSERT INTO repair_bill_parts (
-    id,
-    bill_id,
-    part_type,
-    product_id,
-    product_code,
-    product_name,
-    cost_price_at_sale,
-    unit_price,
-    quantity,
-    line_total
-  )
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`);
+      INSERT INTO repair_bill_parts (
+        id,
+        bill_id,
+        part_type,
+        product_id,
+        repair_product_id,
+        product_code,
+        product_name,
+        cost_price_at_sale,
+        unit_price,
+        quantity,
+        line_total
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
 
     const updateStock = db.prepare(`
       UPDATE products
@@ -696,11 +829,35 @@ export function createRepairBill(
       );
     }
 
+    const updateRepairProductStock = db.prepare(`
+      UPDATE repair_products
+      SET
+        stock_quantity = stock_quantity - ?,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+        AND deleted_at IS NULL
+        AND stock_quantity >= ?
+    `);
+
     for (const part of selectedParts) {
-      const lineTotal = part.unitPrice;
+      const lineTotal = part.unitPrice * part.quantity;
 
       if (!Number.isFinite(lineTotal)) {
         throw new Error("Invalid replacement item price.");
+      }
+
+      if (part.repairProductId) {
+        const stockResult = updateRepairProductStock.run(
+          part.quantity,
+          part.repairProductId,
+          part.quantity
+        );
+
+        if (stockResult.changes !== 1) {
+          throw new Error(
+            `Insufficient stock for ${part.productName}. Please refresh and try again.`
+          );
+        }
       }
 
       insertPart.run(
@@ -708,11 +865,12 @@ export function createRepairBill(
         billId,
         part.partType,
         part.productId,
+        part.repairProductId,
         part.productCode,
         part.productName,
         part.costPrice,
         part.unitPrice,
-        1,
+        part.quantity,
         lineTotal
       );
     }
@@ -895,6 +1053,43 @@ export function deleteRepairBill(
     if (result.changes !== 1) {
       throw new Error("Could not delete the repair bill.");
     }
+
+    // Restore repair product stock from the deleted bill.
+    const repairParts = db.prepare(`
+      SELECT
+        repair_product_id,
+        SUM(quantity) AS quantity
+      FROM repair_bill_parts
+      WHERE bill_id = ?
+        AND repair_product_id IS NOT NULL
+      GROUP BY repair_product_id
+    `).all(billId) as {
+      repair_product_id: string;
+      quantity: number;
+    }[];
+
+    const restoreRepairProductStock = db.prepare(`
+      UPDATE repair_products
+      SET
+        stock_quantity = stock_quantity + ?,
+        updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `);
+
+    for (const part of repairParts) {
+      if (!Number.isSafeInteger(part.quantity) || part.quantity <= 0) {
+        throw new Error("Invalid repair product restoration quantity.");
+      }
+
+      const stockResult = restoreRepairProductStock.run(
+        part.quantity,
+        part.repair_product_id
+      );
+
+      if (stockResult.changes !== 1) {
+        throw new Error("Could not restore repair product stock.");
+      }
+    }
   });
 
   deleteBillTransaction();
@@ -909,6 +1104,9 @@ export type RepairBillSummary = {
   totalSales: number;
   collectedAmount: number;
   outstandingBalance: number;
+  partsCost: number;
+  totalCost: number;
+  profit: number;
 };
 
 function isValidRepairSummaryDate(value: string): boolean {
@@ -944,6 +1142,18 @@ export function getRepairBillSummary(
     SELECT
       COUNT(*) AS total_bills,
       COALESCE(SUM(b.total_amount), 0) AS total_sales,
+      COALESCE(SUM(
+        COALESCE((
+          SELECT SUM(i.cost_price_at_sale * i.quantity)
+          FROM repair_bill_items i
+          WHERE i.bill_id = b.id
+        ), 0) +
+        COALESCE((
+          SELECT SUM(rp.cost_price_at_sale * rp.quantity)
+          FROM repair_bill_parts rp
+          WHERE rp.bill_id = b.id
+        ), 0)
+      ), 0) AS parts_cost,
       COALESCE(
         SUM(
           CASE
@@ -968,6 +1178,7 @@ export function getRepairBillSummary(
   `).get(startDate, endDate) as {
     total_bills: number;
     total_sales: number;
+    parts_cost: number;
     outstanding_balance: number;
   };
 
@@ -984,10 +1195,16 @@ export function getRepairBillSummary(
     collected_amount: number;
   };
 
+  const partsCost = bills.parts_cost;
+  const totalCost = partsCost;
+
   return {
     totalBills: bills.total_bills,
     totalSales: bills.total_sales,
     collectedAmount: payments.collected_amount,
     outstandingBalance: bills.outstanding_balance,
+    partsCost,
+    totalCost,
+    profit: bills.total_sales - totalCost,
   };
 }

@@ -1,4 +1,4 @@
-
+﻿
 import { randomUUID } from "node:crypto";
 import { getDatabase } from "./database";
 
@@ -131,6 +131,7 @@ export function createProduct(input: ProductInput): ProductRecord {
     SELECT 1
     FROM products
     WHERE barcode = ?
+      AND deleted_at IS NULL
   `);
 
   let barcode: string;
@@ -220,6 +221,7 @@ export function updateProduct(
       SELECT 1
       FROM products
       WHERE barcode = ?
+        AND deleted_at IS NULL
         AND id <> ?
     `).get(barcode, id);
 

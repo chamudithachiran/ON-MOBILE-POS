@@ -125,21 +125,18 @@ function printCustomerBill(bill: CustomerBillRecord) {
     )
     .join("");
 
-  const paymentsHtml = bill.payments.length
-    ? bill.payments
-        .map(
-          (payment) => `
-            <tr>
-              <td>${escapeHtml(new Date(payment.createdAt).toLocaleDateString("en-LK", { dateStyle: "medium" }))}</td>
-              <td>${escapeHtml(paymentLabels[payment.paymentMethod])}</td>
-              <td class="amount">${escapeHtml(formatCurrency(payment.amount))}</td>
-              <td class="amount">${escapeHtml(formatCurrency(payment.receivedAmount))}</td>
-              <td class="amount">${escapeHtml(formatCurrency(payment.changeAmount))}</td>
-            </tr>
-          `
-        )
-        .join("")
-    : `<tr><td colspan="5">No payments recorded.</td></tr>`;
+  const printedPaymentMethods = Array.from(
+    new Set(
+      bill.payments.map(
+        (payment) => paymentLabels[payment.paymentMethod]
+      )
+    )
+  ).join(" / ");
+
+  const totalChange = bill.payments.reduce(
+    (sum, payment) => sum + payment.changeAmount,
+    0
+  );
 
   printWindow.document.open();
   printWindow.document.write(`
@@ -311,30 +308,13 @@ function printCustomerBill(bill: CustomerBillRecord) {
           <tbody>${itemsHtml}</tbody>
         </table>
 
-        <h2>Payment History</h2>
-        <table>
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Method</th>
-              <th class="amount">Applied</th>
-              <th class="amount">Received</th>
-              <th class="amount">Change</th>
-            </tr>
-          </thead>
-          <tbody>${paymentsHtml}</tbody>
-        </table>
 
         <div class="summary">
           <div>
             <span>Subtotal</span>
             <strong>${escapeHtml(formatCurrency(bill.subtotal))}</strong>
           </div>
-          ${
-            bill.discountAmount > 0
-              ? `<div><span>Discount</span><strong>${escapeHtml(formatCurrency(bill.discountAmount))}</strong></div>`
-              : ""
-          }
+
           <div>
             <span>Total</span>
             <strong>${escapeHtml(formatCurrency(bill.totalAmount))}</strong>
@@ -343,10 +323,38 @@ function printCustomerBill(bill: CustomerBillRecord) {
             <span>Paid Amount</span>
             <strong>${escapeHtml(formatCurrency(bill.paidAmount))}</strong>
           </div>
-          <div class="balance">
-            <span>Balance Due</span>
-            <strong>${escapeHtml(formatCurrency(bill.balanceDue))}</strong>
-          </div>
+          ${
+            printedPaymentMethods
+              ? `<div>
+                   <span>Payment Method</span>
+                   <strong>${escapeHtml(printedPaymentMethods)}</strong>
+                 </div>`
+              : ""
+          }
+          ${
+            bill.discountAmount > 0
+              ? `<div class="balance">
+                   <span>Discount</span>
+                   <strong>${escapeHtml(formatCurrency(bill.discountAmount))}</strong>
+                 </div>`
+              : ""
+          }
+          ${
+            bill.balanceDue > 0
+              ? `<div class="${bill.discountAmount > 0 ? "" : "balance"}">
+                   <span>Balance Due</span>
+                   <strong>${escapeHtml(formatCurrency(bill.balanceDue))}</strong>
+                 </div>`
+              : ""
+          }
+          ${
+            totalChange > 0
+              ? `<div>
+                   <span>Total Change</span>
+                   <strong>${escapeHtml(formatCurrency(totalChange))}</strong>
+                 </div>`
+              : ""
+          }
         </div>
 
         <div class="footer">
@@ -359,8 +367,32 @@ function printCustomerBill(bill: CustomerBillRecord) {
   `);
 
   printWindow.document.close();
-  printWindow.focus();
-  printWindow.print();
+
+  const printLogo = printWindow.document.querySelector<HTMLImageElement>(".shop-logo");
+
+  const startPrint = async () => {
+    if (printLogo && !printLogo.complete) {
+      await new Promise<void>((resolve) => {
+        const finish = () => resolve();
+        printLogo.addEventListener("load", finish, { once: true });
+        printLogo.addEventListener("error", finish, { once: true });
+        printWindow.setTimeout(finish, 3000);
+      });
+    }
+
+    if (printLogo?.complete && printLogo.naturalWidth > 0) {
+      try {
+        await printLogo.decode();
+      } catch {
+        // Continue printing even if the logo cannot be decoded.
+      }
+    }
+
+    printWindow.focus();
+    printWindow.print();
+  };
+
+  void startPrint();
 }
 export default function CustomerBillingManagement({
   isOwner,
@@ -886,13 +918,13 @@ setCart(updatedCart);
     }
   }
 
-  // CUSTOMER BILL DELETE - OWNER ONLY
+  // CUSTOMER BILL CANCELLATION - OWNER ONLY
 
-  async function handleDeleteBill(bill: CustomerBillRecord) {
+  async function handleCancelBill(bill: CustomerBillRecord) {
     if (!isOwner) return;
 
     const confirmed = window.confirm(
-  `Delete customer bill ${bill.billNumber}?\n\nThe bill will be hidden from normal billing lists. Payment history and bill items will be preserved, and stock will be restored.`
+  `Cancel customer bill ${bill.billNumber}?\n\nThis bill will be marked as cancelled and hidden from normal billing lists. Payment history and bill items will be preserved, stock will be restored, and this bill number will not be reused.`
 );
 
     if (!confirmed) return;
@@ -912,18 +944,18 @@ setCart(updatedCart);
       const result = await api.delete(bill.id);
 
       if (!result.success) {
-        setError(result.message || "Could not delete customer bill.");
+        setError(result.message || "Could not cancel customer bill.");
         return;
       }
 
-      setMessage(result.message || "Customer bill deleted successfully.");
+      setMessage(result.message || "Customer bill cancelled successfully.");
 
       await loadData();
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : "Could not delete customer bill."
+          : "Could not cancel customer bill."
       );
     } finally {
       setDeletingBillId(null);
@@ -2039,10 +2071,10 @@ setCart(updatedCart);
                         {isOwner && (
                           <button
                             type="button"
-                            onClick={() => void handleDeleteBill(bill)}
+                            onClick={() => void handleCancelBill(bill)}
                             disabled={deletingBillId === bill.id}
-                            title="Delete customer bill"
-                            aria-label={`Delete ${bill.billNumber}`}
+                            title="Cancel customer bill"
+                            aria-label={`Cancel ${bill.billNumber}`}
                             style={{
                               display: "inline-flex",
                               alignItems: "center",

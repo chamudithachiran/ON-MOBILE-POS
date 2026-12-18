@@ -1,4 +1,4 @@
-
+﻿
 import { randomUUID } from "node:crypto";
 import { getDatabase } from "./database";
 
@@ -19,7 +19,6 @@ export type RepairInput = {
   customerPhone: string;
   device: string;
   issue: string;
-  estimatedCost: number;
 };
 
 export type RepairAdvancePaymentInput = {
@@ -42,7 +41,6 @@ export type RepairRecord = {
   customerPhone: string;
   device: string;
   issue: string;
-  estimatedCost: number;
   status: RepairStatus;
   createdAt: string;
   updatedAt: string;
@@ -77,7 +75,6 @@ function mapRepair(row: RepairRow): RepairRecord {
     customerPhone: row.customer_phone,
     device: row.device,
     issue: row.issue,
-    estimatedCost: row.estimated_cost,
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -191,17 +188,16 @@ export function createRepair(
         customer_phone,
         device,
         issue,
-        estimated_cost,
         status
       )
-      VALUES (?, ?, ?, ?, ?, ?, 'RECEIVED')
+      VALUES (?, ?, ?, ?, ?, 'RECEIVED')
     `).run(
       id,
       input.customerName.trim(),
       input.customerPhone.trim(),
       input.device.trim(),
       input.issue.trim(),
-      input.estimatedCost
+
     );
 
     if (advancePayment && receivedByUserId) {
@@ -339,7 +335,6 @@ export function updateRepair(
         customer_phone = ?,
         device = ?,
         issue = ?,
-        estimated_cost = ?,
         status = ?,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
@@ -350,7 +345,6 @@ export function updateRepair(
       input.customerPhone.trim(),
       input.device.trim(),
       input.issue.trim(),
-      input.estimatedCost,
       status,
       id
     );

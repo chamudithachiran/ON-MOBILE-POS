@@ -1,4 +1,4 @@
-﻿
+
 import Database from "better-sqlite3";
 import { app } from "electron";
 import { mkdirSync } from "node:fs";
@@ -846,6 +846,343 @@ export function initializeDatabase(): Database.Database {
 
   if (!migration19Applied) {
     migration19();
+  }
+
+  // Migration 20: Initialize sequential Customer Bill numbers.
+  const migration20 = database.transaction(() => {
+    database!.exec(`
+      CREATE TABLE IF NOT EXISTS bill_number_sequences (
+        bill_type TEXT PRIMARY KEY,
+        next_number INTEGER NOT NULL CHECK (next_number > 0)
+      );
+    `);
+
+    database!
+      .prepare(`
+        INSERT OR IGNORE INTO bill_number_sequences (
+          bill_type,
+          next_number
+        )
+        SELECT
+          'CUSTOMER',
+          COALESCE(
+            MAX(CAST(SUBSTR(bill_number, 4) AS INTEGER)),
+            0
+          ) + 1
+        FROM customer_bills
+        WHERE bill_number GLOB 'CB-[0-9]*'
+          AND SUBSTR(bill_number, 4) NOT GLOB '*[^0-9]*'
+      `)
+      .run();
+
+    database!
+      .prepare(`
+        INSERT OR IGNORE INTO schema_migrations (version)
+        VALUES (20)
+      `)
+      .run();
+  });
+
+  const migration20Applied = database
+    .prepare("SELECT 1 FROM schema_migrations WHERE version = 20")
+    .get();
+
+  if (!migration20Applied) {
+    migration20();
+  }
+
+  // Migration 21: Allow barcode reuse after product soft deletion.
+  const migration21 = database.transaction(() => {
+    database!.exec(`
+      DROP INDEX IF EXISTS idx_products_barcode;
+
+      CREATE UNIQUE INDEX idx_products_barcode
+      ON products(barcode)
+      WHERE barcode IS NOT NULL
+        AND barcode <> ''
+        AND deleted_at IS NULL;
+    `);
+
+    database!
+      .prepare(`
+        INSERT OR IGNORE INTO schema_migrations (version)
+        VALUES (21)
+      `)
+      .run();
+  });
+
+  const migration21Applied = database
+    .prepare("SELECT 1 FROM schema_migrations WHERE version = 21")
+    .get();
+
+  if (!migration21Applied) {
+    migration21();
+  }
+
+  // Migration 22: Separate Repair Products inventory and technician labour cost.
+  const migration22 = database.transaction(() => {
+    database!.exec(`
+      CREATE TABLE IF NOT EXISTS repair_products (
+        id TEXT PRIMARY KEY,
+        product_code TEXT NOT NULL UNIQUE,
+        part_name TEXT NOT NULL,
+        brand_model TEXT NOT NULL DEFAULT '',
+        cost_price REAL NOT NULL DEFAULT 0 CHECK (cost_price >= 0),
+        selling_price REAL NOT NULL DEFAULT 0 CHECK (selling_price >= 0),
+        stock_quantity INTEGER NOT NULL DEFAULT 0 CHECK (stock_quantity >= 0),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        deleted_at TEXT,
+        deleted_by_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_repair_products_deleted_at
+      ON repair_products(deleted_at);
+    `);
+
+    const partColumns = database!
+      .prepare("PRAGMA table_info(repair_bill_parts)")
+      .all() as { name: string }[];
+
+    if (!partColumns.some((column) => column.name === "repair_product_id")) {
+      database!.exec(`
+        ALTER TABLE repair_bill_parts
+        ADD COLUMN repair_product_id TEXT
+        REFERENCES repair_products(id) ON DELETE RESTRICT;
+      `);
+    }
+
+    const billColumns = database!
+      .prepare("PRAGMA table_info(repair_bills)")
+      .all() as { name: string }[];
+
+    if (!billColumns.some((column) => column.name === "technician_labour_cost")) {
+      database!.exec(`
+        ALTER TABLE repair_bills
+        ADD COLUMN technician_labour_cost REAL NOT NULL DEFAULT 0
+        CHECK (technician_labour_cost >= 0);
+      `);
+    }
+
+    database!.prepare(`
+      INSERT OR IGNORE INTO schema_migrations (version)
+      VALUES (22)
+    `).run();
+  });
+
+  const migration22Applied = database
+    .prepare("SELECT 1 FROM schema_migrations WHERE version = 22")
+    .get();
+
+  if (!migration22Applied) {
+    migration22();
+  }
+
+  // Migration 23: Allow independent repair billing and preserve bill snapshots.
+  const migration23Applied = database
+    .prepare("SELECT 1 FROM schema_migrations WHERE version = 23")
+    .get();
+
+  if (!migration23Applied) {
+    const foreignKeysWereEnabled =
+      database.pragma("foreign_keys", { simple: true }) === 1;
+
+    database.pragma("foreign_keys = OFF");
+
+    try {
+      const migration23 = database.transaction(() => {
+        const countRows = (table: string): number =>
+          (database!.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as {
+            count: number;
+          }).count;
+
+        const beforeCounts = {
+          bills: countRows("repair_bills"),
+          items: countRows("repair_bill_items"),
+          parts: countRows("repair_bill_parts"),
+          payments: countRows("repair_bill_payments"),
+        };
+
+        database!.exec(`
+          CREATE TABLE repair_bills_new (
+            id TEXT PRIMARY KEY,
+            bill_number TEXT NOT NULL UNIQUE,
+            repair_id TEXT
+              REFERENCES repairs(id) ON DELETE RESTRICT,
+            total_amount REAL NOT NULL CHECK (total_amount > 0),
+            created_by_user_id TEXT NOT NULL
+              REFERENCES users(id) ON DELETE RESTRICT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            deleted_at TEXT,
+            deleted_by_user_id TEXT
+              REFERENCES users(id) ON DELETE RESTRICT,
+            discount_amount REAL NOT NULL DEFAULT 0,
+            repair_charge REAL NOT NULL DEFAULT 0,
+            technician_labour_cost REAL NOT NULL DEFAULT 0
+              CHECK (technician_labour_cost >= 0),
+            customer_name TEXT NOT NULL DEFAULT '',
+            customer_phone TEXT NOT NULL DEFAULT '',
+            device TEXT NOT NULL DEFAULT '',
+            issue TEXT NOT NULL DEFAULT '',
+            repair_status TEXT
+          );
+
+          INSERT INTO repair_bills_new (
+            id,
+            bill_number,
+            repair_id,
+            total_amount,
+            created_by_user_id,
+            created_at,
+            updated_at,
+            deleted_at,
+            deleted_by_user_id,
+            discount_amount,
+            repair_charge,
+            technician_labour_cost,
+            customer_name,
+            customer_phone,
+            device,
+            issue,
+            repair_status
+          )
+          SELECT
+            b.id,
+            b.bill_number,
+            b.repair_id,
+            b.total_amount,
+            b.created_by_user_id,
+            b.created_at,
+            b.updated_at,
+            b.deleted_at,
+            b.deleted_by_user_id,
+            b.discount_amount,
+            b.repair_charge,
+            b.technician_labour_cost,
+            COALESCE(r.customer_name, ''),
+            COALESCE(r.customer_phone, ''),
+            COALESCE(r.device, ''),
+            COALESCE(r.issue, ''),
+            r.status
+          FROM repair_bills b
+          LEFT JOIN repairs r ON r.id = b.repair_id;
+
+          DROP TABLE repair_bills;
+
+          ALTER TABLE repair_bills_new RENAME TO repair_bills;
+
+          CREATE INDEX idx_repair_bills_created_at
+            ON repair_bills(created_at DESC);
+        `);
+
+        const afterCounts = {
+          bills: countRows("repair_bills"),
+          items: countRows("repair_bill_items"),
+          parts: countRows("repair_bill_parts"),
+          payments: countRows("repair_bill_payments"),
+        };
+
+        if (JSON.stringify(beforeCounts) !== JSON.stringify(afterCounts)) {
+          throw new Error(
+            "Migration 23 stopped: existing bill or child record counts changed."
+          );
+        }
+
+        const missingSnapshots = countRows(`
+          (SELECT id FROM repair_bills
+           WHERE customer_name = ''
+              OR customer_phone = ''
+              OR device = ''
+              OR issue = '')
+        `);
+
+        if (missingSnapshots !== 0) {
+          throw new Error(
+            "Migration 23 stopped: some existing bills have incomplete snapshots."
+          );
+        }
+
+        const foreignKeyErrors = database!.pragma("foreign_key_check") as unknown[];
+
+        if (foreignKeyErrors.length !== 0) {
+          throw new Error(
+            "Migration 23 stopped: foreign key validation failed."
+          );
+        }
+
+        database!.prepare(`
+          INSERT INTO schema_migrations (version)
+          VALUES (23)
+        `).run();
+      });
+
+      migration23();
+    } finally {
+      database.pragma(
+        foreignKeysWereEnabled ? "foreign_keys = ON" : "foreign_keys = OFF"
+      );
+    }
+
+
+  }
+  // Migration 24: Dynamic Repair Product Categories.
+  const migration24Applied = database
+    .prepare("SELECT 1 FROM schema_migrations WHERE version = 24")
+    .get();
+
+  if (!migration24Applied) {
+    const migration24 = database.transaction(() => {
+      database!.exec(`
+        CREATE TABLE IF NOT EXISTS repair_product_categories (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE COLLATE NOCASE
+            CHECK (length(trim(name)) BETWEEN 1 AND 100),
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+
+        INSERT INTO repair_product_categories (id, name)
+        VALUES ('uncategorized', 'Uncategorized');
+      `);
+
+      const columns = database!
+        .prepare("PRAGMA table_info(repair_products)")
+        .all() as { name: string }[];
+
+      if (!columns.some((column) => column.name === "category_id")) {
+        database!.exec(`
+          ALTER TABLE repair_products
+          ADD COLUMN category_id TEXT
+          REFERENCES repair_product_categories(id)
+          ON DELETE RESTRICT;
+        `);
+      }
+
+      database!.exec(`
+        UPDATE repair_products
+        SET category_id = 'uncategorized'
+        WHERE category_id IS NULL;
+
+        CREATE INDEX IF NOT EXISTS idx_repair_products_category_id
+        ON repair_products(category_id);
+      `);
+
+      const violations = database!
+        .prepare("PRAGMA foreign_key_check")
+        .all() as unknown[];
+
+      if (violations.length > 0) {
+        throw new Error("Migration 24 foreign key validation failed.");
+      }
+
+      database!.prepare(`
+        INSERT INTO schema_migrations (version)
+        VALUES (24)
+      `).run();
+    });
+
+    migration24();
   }
 
   database.exec(`

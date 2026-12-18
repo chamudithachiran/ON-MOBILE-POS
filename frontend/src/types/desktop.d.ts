@@ -1,4 +1,4 @@
-﻿
+
 export {};
 
 declare global {
@@ -49,6 +49,8 @@ declare global {
   type SalesAnalysisGranularity = "DAILY" | "WEEKLY" | "MONTHLY";
 
   type SalesAnalysisReport = {
+    allProfit: number;
+    allProfitMissingCostItemCount: number;
     startDate: string;
     endDate: string;
     granularity: SalesAnalysisGranularity;
@@ -63,6 +65,8 @@ declare global {
     payments: DailySalesPayment[];
   };
   interface DashboardSummary {
+    todayProfit: number;
+    todayProfitMissingCostItemCount: number;
     todaySales: number;
   monthlySales: number;
     activeRepairs: number;
@@ -102,7 +106,6 @@ declare global {
       device: string;
       issue: string;
       status: DashboardRepairStatus;
-      estimatedCost: number;
       createdAt: string;
     }[];
   }
@@ -183,21 +186,22 @@ interface RepairBillItem {
   }
 
   interface RepairBillPart {
-  id: string;
-  partType: "STOCK" | "EXTERNAL";
-  productId: string | null;
-  productCode: string;
-  productName: string;
-  costPrice?: number;
-  unitPrice: number;
-  quantity: number;
-  lineTotal: number;
-}
+    id: string;
+    partType: "STOCK" | "EXTERNAL";
+    productId: string | null;
+    repairProductId?: string | null;
+    productCode: string;
+    productName: string;
+    costPrice?: number;
+    unitPrice: number;
+    quantity: number;
+    lineTotal: number;
+  }
 
   interface RepairBillRecord {
     id: string;
     billNumber: string;
-    repairId: string;
+    repairId: string | null;
     repairCharge: number;
     grossTotal: number;
     totalAmount: number;
@@ -214,12 +218,17 @@ interface RepairBillItem {
     customerPhone: string;
     device: string;
     issue: string;
-    repairStatus: DashboardRepairStatus;
+    repairStatus: DashboardRepairStatus | null;
     payments: RepairBillPayment[];
   }
 
   interface RepairBillInput {
-    repairId: string;
+    repairId?: string | null;
+    repairCharge: number;
+    customerName: string;
+    customerPhone: string;
+    device: string;
+    issue: string;
     items: {
       productId: string;
       quantity: number;
@@ -227,6 +236,8 @@ interface RepairBillItem {
     parts: {
       productName: string;
       unitPrice: number;
+      repairProductId?: string;
+      quantity?: number;
     }[];
     discountAmount: number;
     initialPayment: number;
@@ -238,6 +249,9 @@ interface RepairBillItem {
     totalSales: number;
     collectedAmount: number;
     outstandingBalance: number;
+    partsCost: number;
+    totalCost: number;
+    profit: number;
   }
   interface CustomerBillSummary {
     totalBills: number;
@@ -340,7 +354,6 @@ interface RepairBillItem {
           customerPhone: string;
           device: string;
           issue: string;
-          estimatedCost: number;
           status: DashboardRepairStatus;
           createdAt: string;
           updatedAt: string;
@@ -351,7 +364,6 @@ interface RepairBillItem {
           customerPhone: string;
           device: string;
           issue: string;
-          estimatedCost: number;
         }) => Promise<{
           success: boolean;
           message: string;
@@ -361,7 +373,6 @@ interface RepairBillItem {
             customerPhone: string;
             device: string;
             issue: string;
-            estimatedCost: number;
             status: DashboardRepairStatus;
             createdAt: string;
             updatedAt: string;
@@ -375,7 +386,6 @@ interface RepairBillItem {
             customerPhone: string;
             device: string;
             issue: string;
-            estimatedCost: number;
           },
           status: DashboardRepairStatus
         ) => Promise<{
@@ -387,7 +397,6 @@ interface RepairBillItem {
             customerPhone: string;
             device: string;
             issue: string;
-            estimatedCost: number;
             status: DashboardRepairStatus;
             createdAt: string;
             updatedAt: string;
@@ -418,7 +427,6 @@ dashboard: {
           customerPhone: string;
           device: string;
           issue: string;
-          estimatedCost: number;
           status: DashboardRepairStatus;
           createdAt: string;
           updatedAt: string;
@@ -495,6 +503,49 @@ dashboard: {
           Promise<ProductSalesSummary>;
 
         getPhoto: (productId: string) => Promise<string | null>;
+      };
+
+      repairProductCategories: {
+        list: () => Promise<RepairProductCategoryRecord[]>;
+        create: (name: string) => Promise<{
+          success: boolean;
+          message: string;
+          category?: RepairProductCategoryRecord;
+        }>;
+        update: (id: string, name: string) => Promise<{
+          success: boolean;
+          message: string;
+          category?: RepairProductCategoryRecord;
+        }>;
+      };
+
+      repairProducts: {
+        summary: (filters: {
+          startDate: string;
+          endDate: string;
+          categoryId: string;
+        }) => Promise<RepairProductSalesSummary>;
+        billingList: () => Promise<RepairProductBillingRecord[]>;
+        list: (search?: string) => Promise<RepairProductRecord[]>;
+        create: (input: RepairProductInput) => Promise<{
+          success: boolean;
+          message: string;
+          product?: RepairProductRecord;
+        }>;
+        update: (id: string, input: RepairProductInput) => Promise<{
+          success: boolean;
+          message: string;
+          product?: RepairProductRecord;
+        }>;
+        updateStock: (id: string, quantity: number) => Promise<{
+          success: boolean;
+          message: string;
+          product?: RepairProductRecord;
+        }>;
+        delete: (productId: string) => Promise<{
+          success: boolean;
+          message: string;
+        }>;
       };
 
       // CUSTOMER BILLING
@@ -583,6 +634,52 @@ customerBills: {
     model: string | null;
     photoPath: string | null;
 
+    createdAt: string;
+updatedAt: string;
+  }
+
+  interface RepairProductCategoryRecord {
+    id: string;
+    name: string;
+  }
+
+  interface RepairProductInput {
+    categoryId: string;
+    partName: string;
+    brandModel: string;
+    costPrice: number;
+    sellingPrice: number;
+    stockQuantity: number;
+  }
+
+  interface RepairProductBillingRecord {
+    categoryId: string;
+    id: string;
+    productCode: string;
+    partName: string;
+    brandModel: string;
+    sellingPrice: number;
+    stockQuantity: number;
+  }
+
+  interface RepairProductSalesSummary {
+    currentStockCostValue: number;
+    currentStockSellingValue: number;
+    totalProducts: number;
+    totalStockQuantity: number;
+    soldProductsCost: number;
+    soldProductsSellingValue: number;
+    grossProfit: number;
+    unavailableCostSalesValue: number;
+    unavailableCostItemCount: number;
+    knownCostItemCount: number;
+    totalSoldItemCount: number;
+    costDataComplete: boolean;
+  }
+
+  interface RepairProductRecord extends RepairProductInput {
+    id: string;
+    productCode: string;
     createdAt: string;
     updatedAt: string;
   }
