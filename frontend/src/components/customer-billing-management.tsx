@@ -396,8 +396,12 @@ function printCustomerBill(bill: CustomerBillRecord) {
 }
 export default function CustomerBillingManagement({
   isOwner,
+  onBillingWorkChange,
+  onBillingOperationChange,
 }: {
   isOwner: boolean;
+  onBillingWorkChange: (active: boolean) => void;
+  onBillingOperationChange: (active: boolean) => void;
 }) {
 const [products, setProducts] = useState<ProductRecord[]>([]);
 const [bills, setBills] = useState<CustomerBillRecord[]>([]);
@@ -446,6 +450,43 @@ const [selectedCategory, setSelectedCategory] = useState("All");
     useState<CustomerBillSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryError, setSummaryError] = useState("");
+
+  const hasUnsavedBillingWork =
+    showCreateForm ||
+    paymentBill !== null ||
+    saving ||
+    deletingBillId !== null;
+
+  useEffect(() => {
+    if (!hasUnsavedBillingWork) return;
+
+    function preventUnsavedExit(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+
+    window.addEventListener(
+      "beforeunload",
+      preventUnsavedExit
+    );
+
+    return () => {
+      window.removeEventListener(
+        "beforeunload",
+        preventUnsavedExit
+      );
+    };
+  }, [hasUnsavedBillingWork]);
+
+  useEffect(() => {
+    onBillingWorkChange(hasUnsavedBillingWork);
+  }, [hasUnsavedBillingWork, onBillingWorkChange]);
+
+  useEffect(() => {
+    return () => {
+      onBillingWorkChange(false);
+    };
+  }, [onBillingWorkChange]);
 
   async function loadData() {
     try {
@@ -819,6 +860,7 @@ setCart(updatedCart);
     }
 
     try {
+      onBillingOperationChange(true);
       setSaving(true);
 
       const result = await api.create({
@@ -852,6 +894,7 @@ setCart(updatedCart);
       );
     } finally {
       setSaving(false);
+      onBillingOperationChange(false);
     }
   }
 
@@ -890,6 +933,7 @@ setCart(updatedCart);
     }
 
     try {
+      onBillingOperationChange(true);
       setSaving(true);
       setError("");
 
@@ -915,6 +959,7 @@ setCart(updatedCart);
       );
     } finally {
       setSaving(false);
+      onBillingOperationChange(false);
     }
   }
 
@@ -937,6 +982,7 @@ setCart(updatedCart);
     }
 
     try {
+      onBillingOperationChange(true);
       setDeletingBillId(bill.id);
       setError("");
       setMessage("");
@@ -959,6 +1005,7 @@ setCart(updatedCart);
       );
     } finally {
       setDeletingBillId(null);
+      onBillingOperationChange(false);
     }
   }
 

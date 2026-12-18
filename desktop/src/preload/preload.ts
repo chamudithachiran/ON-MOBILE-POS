@@ -5,6 +5,24 @@ contextBridge.exposeInMainWorld("desktop", {
   isElectron: true,
   appName: "ON Mobile POS",
 
+  // APPLICATION UPDATES - OWNER ONLY
+  updates: {
+    setBillingSafety: (blocked: boolean) =>
+      ipcRenderer.invoke("updates:billing-safety", blocked),
+
+    status: () =>
+      ipcRenderer.invoke("updates:status"),
+
+    check: () =>
+      ipcRenderer.invoke("updates:check"),
+
+    download: (expectedVersion: string) =>
+      ipcRenderer.invoke("updates:download", expectedVersion),
+
+    install: (expectedVersion: string) =>
+      ipcRenderer.invoke("updates:install", expectedVersion),
+  },
+
   // AUTHENTICATION
   auth: {
     isSetupRequired: () =>

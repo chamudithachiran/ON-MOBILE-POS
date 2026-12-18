@@ -408,8 +408,12 @@ function printRepairBill(bill: RepairBillRecord, isOwner: boolean) {
 }
 export default function RepairBillingManagement({
   isOwner,
+  onBillingWorkChange,
+  onBillingOperationChange,
 }: {
   isOwner: boolean;
+  onBillingWorkChange: (active: boolean) => void;
+  onBillingOperationChange: (active: boolean) => void;
 }) {
   const [repairs, setRepairs] = useState<RepairRecord[]>([]);
   const [bills, setBills] = useState<RepairBillRecord[]>([]);
@@ -453,6 +457,43 @@ const [externalPartSellingPrice, setExternalPartSellingPrice] = useState("");con
     useState<RepairBillSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [summaryError, setSummaryError] = useState("");
+
+  const hasUnsavedBillingWork =
+    showCreateForm ||
+    showPaymentForm ||
+    saving ||
+    deletingBillId !== null;
+
+  useEffect(() => {
+    if (!hasUnsavedBillingWork) return;
+
+    function preventUnsavedExit(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+
+    window.addEventListener(
+      "beforeunload",
+      preventUnsavedExit
+    );
+
+    return () => {
+      window.removeEventListener(
+        "beforeunload",
+        preventUnsavedExit
+      );
+    };
+  }, [hasUnsavedBillingWork]);
+
+  useEffect(() => {
+    onBillingWorkChange(hasUnsavedBillingWork);
+  }, [hasUnsavedBillingWork, onBillingWorkChange]);
+
+  useEffect(() => {
+    return () => {
+      onBillingWorkChange(false);
+    };
+  }, [onBillingWorkChange]);
 
   async function loadData() {
     try {
@@ -858,6 +899,7 @@ setRepairCart(updatedCart);
     }
 
     try {
+      onBillingOperationChange(true);
       setSaving(true);
       setError("");
       setMessage("");
@@ -905,6 +947,7 @@ setRepairCart(updatedCart);
       );
     } finally {
       setSaving(false);
+      onBillingOperationChange(false);
     }
   }
 
@@ -950,6 +993,7 @@ setRepairCart(updatedCart);
     }
 
     try {
+      onBillingOperationChange(true);
       setSaving(true);
       setError("");
       setMessage("");
@@ -975,6 +1019,7 @@ setRepairCart(updatedCart);
       );
     } finally {
       setSaving(false);
+      onBillingOperationChange(false);
     }
   }
 
@@ -999,6 +1044,7 @@ setRepairCart(updatedCart);
     }
 
     try {
+      onBillingOperationChange(true);
       setDeletingBillId(bill.id);
       setError("");
       setMessage("");
@@ -1024,6 +1070,7 @@ setRepairCart(updatedCart);
       );
     } finally {
       setDeletingBillId(null);
+      onBillingOperationChange(false);
     }
   }
 

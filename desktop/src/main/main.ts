@@ -22,7 +22,18 @@ import {
 } from "./production-server";
 import { getDashboardSummary, getDailySalesReport, getSalesAnalysisReport, SalesAnalysisGranularity } from "./database/dashboard";
 
-import { initializeDatabase } from "./database/database";
+import { initializeDatabase, closeDatabase } from "./database/database";
+import {
+  initializeAutoUpdater,
+  getUpdateState,
+  checkForAppUpdates,
+  downloadAppUpdate,
+  installAppUpdate,
+} from "./auto-updater";
+import {
+  runProtectedOperation,
+  getMaintenanceState,
+} from "./update-maintenance";
 
 import {
   createInitialOwner,
@@ -103,6 +114,37 @@ mkdirSync(existingUserDataPath, { recursive: true });
 app.setPath("userData", existingUserDataPath);
 let mainWindow: BrowserWindow | null = null;
 
+let updateApprovalPending = false;
+let updateShutdownAuthorized = false;
+
+let rendererBillingSafety: {
+  ownerId: string;
+  webContentsId: number;
+  blocked: boolean;
+  confirmedAt: number;
+  consumed: boolean;
+} | null = null;
+
+const hasSingleInstanceLock =
+  app.requestSingleInstanceLock();
+
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return;
+    }
+
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+
+    mainWindow.show();
+    mainWindow.focus();
+  });
+}
+
 function notifyDashboardUpdated() {
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
@@ -156,6 +198,7 @@ function assertAuthenticated(event: IpcMainInvokeEvent) {
   }
 
   if (currentUser.role !== "OWNER" && currentUser.role !== "EMPLOYEE") {
+    resetRendererBillingSafety();
     currentUser = null;
     throw new Error("Invalid account permissions.");
   }
@@ -523,13 +566,265 @@ function isValidCustomerBillInput(
 
 // REGISTER IPC HANDLERS
 
+function resetRendererBillingSafety(): void {
+  rendererBillingSafety = null;
+}
+
+function assertSafeUpdateSession(
+  event: IpcMainInvokeEvent,
+  ownerId: string
+): void {
+  assertOwner(event);
+
+  if (
+    !rendererBillingSafety ||
+    rendererBillingSafety.ownerId !== ownerId ||
+    rendererBillingSafety.webContentsId !== event.sender.id ||
+    rendererBillingSafety.blocked
+  ) {
+    throw new Error(
+      "Please complete all billing work before installing updates."
+    );
+  }
+
+  if (currentUser?.id !== ownerId) {
+    throw new Error("Owner session has changed.");
+  }
+
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    mainWindow.webContents.isDestroyed()
+  ) {
+    throw new Error("Main application window is unavailable.");
+  }
+
+  if (BrowserWindow.getAllWindows().length !== 1) {
+    throw new Error(
+      "Please close all printing and additional windows before updating."
+    );
+  }
+
+  if (getMaintenanceState().activeOperations !== 0) {
+    throw new Error(
+      "Please complete active POS operations before updating."
+    );
+  }
+}
+
+function registerUpdateHandlers() {
+  ipcMain.handle(
+    "updates:billing-safety",
+    (event, blocked: unknown) => {
+      assertOwner(event);
+
+      if (typeof blocked !== "boolean") {
+        throw new Error("Invalid billing safety status.");
+      }
+
+      if (event.senderFrame !== event.sender.mainFrame) {
+        throw new Error("Main application frame required.");
+      }
+
+      if (updateApprovalPending || getMaintenanceState().locked) {
+        if (blocked) {
+          resetRendererBillingSafety();
+        }
+
+        return false;
+      }
+
+      rendererBillingSafety = {
+        ownerId: currentUser!.id,
+        webContentsId: event.sender.id,
+        blocked,
+        confirmedAt: performance.now(),
+        consumed: false,
+      };
+
+      return true;
+    }
+  );
+
+  ipcMain.handle(
+    "updates:install",
+    async (event, expectedVersion: unknown) => {
+      assertOwner(event);
+
+      if (
+        typeof expectedVersion !== "string" ||
+        expectedVersion.length > 64 ||
+        !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(expectedVersion)
+      ) {
+        throw new Error("Invalid update version.");
+      }
+
+      if (
+        updateApprovalPending ||
+        getMaintenanceState().locked
+      ) {
+        throw new Error("An update operation is already in progress.");
+      }
+
+      const update = getUpdateState();
+
+      if (
+        update.status !== "downloaded" ||
+        update.latestVersion !== expectedVersion
+      ) {
+        throw new Error("No matching verified update is ready.");
+      }
+
+      const ownerId = currentUser!.id;
+
+      assertSafeUpdateSession(event, ownerId);
+
+      const safety = rendererBillingSafety;
+
+      if (
+        !safety ||
+        safety.consumed ||
+        performance.now() - safety.confirmedAt > 5000
+      ) {
+        throw new Error(
+          "A fresh billing safety confirmation is required. " +
+          "Please try installing the update again."
+        );
+      }
+
+      safety.consumed = true;
+
+      const approvedOwnerSession = currentUser;
+
+      const assertApprovedInstallationSession = (): void => {
+        assertSafeUpdateSession(event, ownerId);
+
+        if (
+          currentUser !== approvedOwnerSession ||
+          rendererBillingSafety !== safety ||
+          !safety.consumed ||
+          event.senderFrame !== event.sender.mainFrame
+        ) {
+          throw new Error(
+            "Installation safety confirmation is no longer valid."
+          );
+        }
+      };
+
+      assertApprovedInstallationSession();
+
+      const window = mainWindow!;
+
+      updateApprovalPending = true;
+
+      try {
+        const approval = await dialog.showMessageBox(
+          window,
+          {
+            type: "question",
+            title: "ON Mobile POS Software Update",
+            message: `Install version ${expectedVersion}?`,
+            detail:
+              "Complete and save all bills and other work before continuing.\n\n" +
+              "The application will create a verified database and product photos backup before launching the installer.\n\n" +
+              "ON Mobile POS will close after the installer starts.",
+            buttons: [
+              "Install & Restart",
+              "Cancel",
+            ],
+            defaultId: 1,
+            cancelId: 1,
+            noLink: true,
+          }
+        );
+
+        if (approval.response !== 0) {
+          return getUpdateState();
+        }
+
+        assertApprovedInstallationSession();
+
+        window.setEnabled(false);
+
+        assertApprovedInstallationSession();
+
+        return await installAppUpdate(
+          expectedVersion,
+          () => {
+            assertApprovedInstallationSession();
+          },
+          () => {
+            updateShutdownAuthorized = true;
+            app.quit();
+          }
+        );
+      } finally {
+        updateApprovalPending = false;
+
+        if (
+          !updateShutdownAuthorized &&
+          !getMaintenanceState().locked &&
+          !window.isDestroyed()
+        ) {
+          window.setEnabled(true);
+        }
+      }
+    }
+  );
+
+  ipcMain.handle("updates:status", (event) => {
+    assertOwner(event);
+    return getUpdateState();
+  });
+
+  ipcMain.handle("updates:check", async (event) => {
+    assertOwner(event);
+    return checkForAppUpdates();
+  });
+
+  ipcMain.handle(
+    "updates:download",
+    async (event, expectedVersion: unknown) => {
+      assertOwner(event);
+
+      if (
+        typeof expectedVersion !== "string" ||
+        expectedVersion.length > 64 ||
+        !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(expectedVersion)
+      ) {
+        throw new Error("Invalid update version.");
+      }
+
+      return downloadAppUpdate(expectedVersion);
+    }
+  );
+}
+
+function registerProtectedHandler(
+  channel: string,
+  listener: Parameters<typeof ipcMain.handle>[1]
+): void {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (updateApprovalPending || updateShutdownAuthorized) {
+      throw new Error(
+        "Software update approval or installation is in progress. " +
+        "Please wait until the update operation is completed."
+      );
+    }
+
+    return runProtectedOperation(
+      () => listener(event, ...args)
+    );
+  });
+}
+
 function registerAuthHandlers() {
-  ipcMain.handle("auth:setup-required", (event) => {
+  registerProtectedHandler("auth:setup-required", (event) => {
     assertTrustedWindow(event);
     return isOwnerSetupRequired();
   });
 
-  ipcMain.handle("auth:create-owner", (event, password: unknown) => {
+  registerProtectedHandler("auth:create-owner", (event, password: unknown) => {
     assertTrustedWindow(event);
 
     if (currentUser) {
@@ -553,7 +848,7 @@ function registerAuthHandlers() {
     return createInitialOwner(password);
   });
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "auth:login",
     (
       event,
@@ -590,13 +885,14 @@ function registerAuthHandlers() {
         };
       }
 
+      resetRendererBillingSafety();
       currentUser = result.user;
 
       return result;
     }
   );
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "auth:update-owner-credentials",
     (event, username: unknown, password: unknown) => {
       assertOwner(event);
@@ -625,6 +921,7 @@ function registerAuthHandlers() {
       );
 
       if (result.success && result.user) {
+        resetRendererBillingSafety();
         currentUser = result.user;
       }
 
@@ -632,9 +929,10 @@ function registerAuthHandlers() {
     }
   );
 
-  ipcMain.handle("auth:logout", (event) => {
+  registerProtectedHandler("auth:logout", (event) => {
     assertTrustedWindow(event);
 
+    resetRendererBillingSafety();
     currentUser = null;
 
     return {
@@ -643,7 +941,7 @@ function registerAuthHandlers() {
     };
   });
 
-  ipcMain.handle("auth:is-authenticated", (event) => {
+  registerProtectedHandler("auth:is-authenticated", (event) => {
     assertTrustedWindow(event);
 
     if (!currentUser) {
@@ -658,7 +956,7 @@ function registerAuthHandlers() {
     }
   });
 
-  ipcMain.handle("auth:current-user", (event) => {
+  registerProtectedHandler("auth:current-user", (event) => {
     assertTrustedWindow(event);
 
     if (!currentUser) {
@@ -682,7 +980,7 @@ function registerAuthHandlers() {
 
   // EMPLOYEE MANAGEMENT - OWNER ONLY
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "employees:create",
     (event, username: unknown, password: unknown) => {
       assertOwner(event);
@@ -701,12 +999,12 @@ function registerAuthHandlers() {
     }
   );
 
-  ipcMain.handle("employees:list", (event) => {
+  registerProtectedHandler("employees:list", (event) => {
     assertOwner(event);
     return listEmployees();
   });
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "employees:set-active",
     (event, id: unknown, active: unknown) => {
       assertOwner(event);
@@ -725,7 +1023,7 @@ function registerAuthHandlers() {
     }
   );
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "employees:reset-password",
     (event, id: unknown, password: unknown) => {
       assertOwner(event);
@@ -746,7 +1044,7 @@ function registerAuthHandlers() {
 
   // REPAIR MANAGEMENT - OWNER ONLY
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "repairs:list",
     (event) => {
       assertOwner(event);
@@ -754,7 +1052,7 @@ function registerAuthHandlers() {
     }
   );
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "repairs:create",
     (event, input: unknown, advancePayment?: unknown) => {
       assertOwner(event);
@@ -804,7 +1102,7 @@ function registerAuthHandlers() {
     }
   );
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "repairs:update",
     (
       event,
@@ -848,7 +1146,7 @@ function registerAuthHandlers() {
 
   // REPAIR DELETE - OWNER ONLY
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "repairs:delete",
     (event, repairId: unknown) => {
       assertOwner(event);
@@ -896,7 +1194,7 @@ function registerAuthHandlers() {
 
   // REPAIR ADVANCE PAYMENT HISTORY - OWNER ONLY
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "repairs:advance-payments:list",
     (event, repairId: unknown) => {
       assertOwner(event);
@@ -932,7 +1230,7 @@ function registerAuthHandlers() {
 
   // ADD REPAIR ADVANCE PAYMENT - OWNER ONLY
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "repairs:advance-payments:add",
     (event, repairId: unknown, payment: unknown) => {
       assertOwner(event);
@@ -979,7 +1277,7 @@ function registerAuthHandlers() {
 
   // REPAIR BILLING
 
-  ipcMain.handle("repair-bills:available-repairs", (event) => {
+  registerProtectedHandler("repair-bills:available-repairs", (event) => {
     assertAuthenticated(event);
 
     return listRepairs()
@@ -995,7 +1293,7 @@ function registerAuthHandlers() {
       }));
   });
 
-  ipcMain.handle("repair-bills:list", (event) => {
+  registerProtectedHandler("repair-bills:list", (event) => {
     assertAuthenticated(event);
 
     try {
@@ -1017,7 +1315,7 @@ function registerAuthHandlers() {
   });
   // REPAIR BILLING SUMMARY - OWNER ONLY
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "repair-bills:summary",
     (event, startDate: unknown, endDate: unknown) => {
       assertOwner(event);
@@ -1055,7 +1353,7 @@ function registerAuthHandlers() {
     }
   );
 
-  ipcMain.handle(
+  registerProtectedHandler(
   "repair-bills:create",
   (event, input: unknown) => {
     assertAuthenticated(event);
@@ -1100,7 +1398,7 @@ function registerAuthHandlers() {
   }
 );
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "repair-bills:add-payment",
     (
       event,
@@ -1160,7 +1458,7 @@ function registerAuthHandlers() {
 
   // REPAIR BILL DELETE - OWNER ONLY
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "repair-bills:delete",
     (event, billId: unknown) => {
       // Employees are blocked here, even if they call IPC directly.
@@ -1209,7 +1507,7 @@ function registerAuthHandlers() {
 
   // CUSTOMER BILLING SUMMARY - OWNER ONLY
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "customer-bills:summary",
     (event, startDate: unknown, endDate: unknown) => {
       assertOwner(event);
@@ -1248,7 +1546,7 @@ function registerAuthHandlers() {
   );
   // CUSTOMER BILLING
 
-  ipcMain.handle("customer-bills:list", (event) => {
+  registerProtectedHandler("customer-bills:list", (event) => {
     assertAuthenticated(event);
 
     try {
@@ -1269,7 +1567,7 @@ function registerAuthHandlers() {
     }
   });
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "customer-bills:create",
     (event, input: unknown) => {
       assertAuthenticated(event);
@@ -1311,7 +1609,7 @@ function registerAuthHandlers() {
     }
   );
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "customer-bills:add-payment",
     (
       event,
@@ -1370,17 +1668,17 @@ function registerAuthHandlers() {
 
   // OWNER DASHBOARD - OWNER ONLY
 
-  ipcMain.handle("dashboard:summary", (event) => {
+  registerProtectedHandler("dashboard:summary", (event) => {
     assertOwner(event);
     return getDashboardSummary();
   });
 
-  ipcMain.handle("dashboard:daily-sales-report", (event) => {
+  registerProtectedHandler("dashboard:daily-sales-report", (event) => {
     assertOwner(event);
     return getDailySalesReport();
   });
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "dashboard:sales-analysis",
     (event, startDate: string, endDate: string, granularity: SalesAnalysisGranularity) => {
       assertOwner(event);
@@ -1390,7 +1688,7 @@ function registerAuthHandlers() {
 
   // CUSTOMER BILL DELETE - OWNER ONLY
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "customer-bills:delete",
     (event, billId: unknown) => {
       // Employees are blocked here, even if they call IPC directly.
@@ -1439,7 +1737,7 @@ function registerAuthHandlers() {
 
   // PRODUCTS / INVENTORY
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "products:summary",
     (event, filters: unknown) => {
       assertOwner(event);
@@ -1463,7 +1761,7 @@ function registerAuthHandlers() {
   );
 
   // Owner-only Repair Product Sales & Stock Summary.
-  ipcMain.handle(
+  registerProtectedHandler(
     "repair-products:summary",
     (event, filters: unknown) => {
       assertOwner(event);
@@ -1492,7 +1790,7 @@ function registerAuthHandlers() {
     }
   );
 
-  ipcMain.handle("products:list", (event, search: unknown) => {
+  registerProtectedHandler("products:list", (event, search: unknown) => {
     assertAuthenticated(event);
 
     if (
@@ -1517,7 +1815,7 @@ function registerAuthHandlers() {
     });
   });
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "products:create",
     (event, input: unknown) => {
       assertOwner(event);
@@ -1550,7 +1848,7 @@ function registerAuthHandlers() {
     }
   );
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "products:update",
     (event, id: unknown, input: unknown) => {
       assertOwner(event);
@@ -1587,7 +1885,7 @@ function registerAuthHandlers() {
     }
   );
 
-  ipcMain.handle(
+  registerProtectedHandler(
     "products:update-stock",
     (event, id: unknown, quantity: unknown) => {
       assertOwner(event);
@@ -1630,7 +1928,7 @@ function registerAuthHandlers() {
 
 // PRODUCTS DELETE - OWNER ONLY
 
-ipcMain.handle(
+registerProtectedHandler(
   "products:delete",
   (event, productId: unknown) => {
     // Employees are blocked even if they call IPC directly.
@@ -1677,12 +1975,12 @@ ipcMain.handle(
   }
 );
 
-ipcMain.handle("repair-product-categories:list", (event) => {
+registerProtectedHandler("repair-product-categories:list", (event) => {
   assertAuthenticated(event);
   return listRepairProductCategories();
 });
 
-ipcMain.handle("repair-product-categories:create", (event, name: unknown) => {
+registerProtectedHandler("repair-product-categories:create", (event, name: unknown) => {
   assertOwner(event);
 
   if (typeof name !== "string" || name.length > 100) {
@@ -1710,7 +2008,7 @@ ipcMain.handle("repair-product-categories:create", (event, name: unknown) => {
   }
 });
 
-ipcMain.handle("repair-product-categories:update", (event, id: unknown, name: unknown) => {
+registerProtectedHandler("repair-product-categories:update", (event, id: unknown, name: unknown) => {
   assertOwner(event);
 
   if (
@@ -1744,7 +2042,7 @@ ipcMain.handle("repair-product-categories:update", (event, id: unknown, name: un
   }
 });
 
-ipcMain.handle("repair-products:billing-list", (event) => {
+registerProtectedHandler("repair-products:billing-list", (event) => {
   assertAuthenticated(event);
 
   return listRepairProducts("").map((product) => ({
@@ -1758,7 +2056,7 @@ ipcMain.handle("repair-products:billing-list", (event) => {
   }));
 });
 
-ipcMain.handle("repair-products:list", (event, search: unknown) => {
+registerProtectedHandler("repair-products:list", (event, search: unknown) => {
   assertOwner(event);
 
   if (
@@ -1771,7 +2069,7 @@ ipcMain.handle("repair-products:list", (event, search: unknown) => {
   return listRepairProducts(typeof search === "string" ? search : "");
 });
 
-ipcMain.handle("repair-products:create", (event, input: unknown) => {
+registerProtectedHandler("repair-products:create", (event, input: unknown) => {
   assertOwner(event);
 
   if (!isValidRepairProductInput(input)) {
@@ -1799,7 +2097,7 @@ ipcMain.handle("repair-products:create", (event, input: unknown) => {
   }
 });
 
-ipcMain.handle("repair-products:update", (event, id: unknown, input: unknown) => {
+registerProtectedHandler("repair-products:update", (event, id: unknown, input: unknown) => {
   assertOwner(event);
 
   if (
@@ -1832,7 +2130,7 @@ ipcMain.handle("repair-products:update", (event, id: unknown, input: unknown) =>
   }
 });
 
-ipcMain.handle("repair-products:update-stock", (event, id: unknown, quantity: unknown) => {
+registerProtectedHandler("repair-products:update-stock", (event, id: unknown, quantity: unknown) => {
   assertOwner(event);
 
   if (
@@ -1868,7 +2166,7 @@ ipcMain.handle("repair-products:update-stock", (event, id: unknown, quantity: un
   }
 });
 
-ipcMain.handle("repair-products:delete", (event, productId: unknown) => {
+registerProtectedHandler("repair-products:delete", (event, productId: unknown) => {
   assertOwner(event);
 
   if (
@@ -1902,7 +2200,7 @@ ipcMain.handle("repair-products:delete", (event, productId: unknown) => {
     };
   }
 });
-ipcMain.handle("products:upload-photo", async (event, productId: unknown) => {
+registerProtectedHandler("products:upload-photo", async (event, productId: unknown) => {
   assertOwner(event);
 
   if (
@@ -2021,7 +2319,7 @@ ipcMain.handle("products:upload-photo", async (event, productId: unknown) => {
   }
 });
 
-ipcMain.handle("products:get-photo", (event, productId: unknown) => {
+registerProtectedHandler("products:get-photo", (event, productId: unknown) => {
   assertAuthenticated(event);
 
   if (
@@ -2090,7 +2388,35 @@ minHeight: 700,
     },
   });
 
+  mainWindow.on("close", (event) => {
+    if (
+      !updateShutdownAuthorized &&
+      (
+        updateApprovalPending ||
+        getMaintenanceState().locked
+      )
+    ) {
+      event.preventDefault();
+    }
+  });
+
+  mainWindow.webContents.on(
+    "will-prevent-unload",
+    (event) => {
+      if (updateShutdownAuthorized) {
+        event.preventDefault();
+      }
+    }
+  );
+
   mainWindow.webContents.setWindowOpenHandler((details) => {
+    if (
+      updateApprovalPending ||
+      getMaintenanceState().locked
+    ) {
+      return { action: "deny" };
+    }
+
     if (details.url === "about:blank") {
       return {
         action: "allow",
@@ -2111,20 +2437,46 @@ minHeight: 700,
   });
 
   mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (!isTrustedUrl(url)) {
+    if (
+      updateApprovalPending ||
+      getMaintenanceState().locked ||
+      !isTrustedUrl(url)
+    ) {
       event.preventDefault();
     }
   });
+
+  mainWindow.webContents.on(
+    "did-start-navigation",
+    (_event, _url, isInPlace, isMainFrame) => {
+      if (isMainFrame && !isInPlace) {
+        resetRendererBillingSafety();
+      }
+    }
+  );
+
+  mainWindow.webContents.on(
+    "render-process-gone",
+    () => {
+      resetRendererBillingSafety();
+    }
+  );
+
+  resetRendererBillingSafety();
 
   mainWindow.loadURL(APP_URL);
 
   mainWindow.on("closed", () => {
     mainWindow = null;
+    resetRendererBillingSafety();
     currentUser = null;
   });
 }
 
 app.whenReady().then(async () => {
+  if (!hasSingleInstanceLock) {
+    return;
+  }
   try {
     if (app.isPackaged) {
       APP_URL = await startProductionServer();
@@ -2132,6 +2484,8 @@ app.whenReady().then(async () => {
 
     initializeDatabase();
     registerAuthHandlers();
+    initializeAutoUpdater();
+    registerUpdateHandlers();
     createWindow();
 
     app.on("activate", () => {
@@ -2158,7 +2512,31 @@ app.on("window-all-closed", () => {
   }
 });
 
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  if (
+    !updateShutdownAuthorized &&
+    (
+      updateApprovalPending ||
+      getMaintenanceState().locked
+    )
+  ) {
+    event.preventDefault();
+    return;
+  }
+
+  resetRendererBillingSafety();
   currentUser = null;
+
+  if (updateShutdownAuthorized) {
+    try {
+      closeDatabase();
+    } catch (error) {
+      console.error(
+        "Database close during update shutdown failed:",
+        error
+      );
+    }
+  }
+
   stopProductionServer();
 });

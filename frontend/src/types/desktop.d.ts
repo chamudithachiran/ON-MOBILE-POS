@@ -259,10 +259,39 @@ interface RepairBillItem {
     collectedAmount: number;
     outstandingBalance: number;
   }
+  type AppUpdateStatus =
+    | "idle"
+    | "checking"
+    | "available"
+    | "downloading"
+    | "verifying"
+    | "downloaded"
+    | "preparing-installation"
+    | "installing"
+    | "not-available"
+    | "error"
+    | "disabled";
+
+  type AppUpdateState = {
+    status: AppUpdateStatus;
+    currentVersion: string;
+    latestVersion: string | null;
+    message: string;
+    downloadProgress: number;
+  };
+
   interface Window {
     desktop?: {
       isElectron: boolean;
       appName: string;
+
+      updates: {
+        setBillingSafety: (blocked: boolean) => Promise<boolean>;
+        status: () => Promise<AppUpdateState>;
+        check: () => Promise<AppUpdateState>;
+        download: (expectedVersion: string) => Promise<AppUpdateState>;
+        install: (expectedVersion: string) => Promise<AppUpdateState>;
+      };
 
       auth: {
         isSetupRequired: () => Promise<boolean>;

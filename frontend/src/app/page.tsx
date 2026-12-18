@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback , useRef} from "react";
 import {
   ChevronRight,
   Eye,
@@ -48,6 +48,8 @@ import ProductsManagement from "@/components/products-management";
 import RepairProductsManagement from "@/components/repair-products-management";
 import RepairBillingManagement from "@/components/repair-billing-management";
 import CustomerBillingManagement from "@/components/customer-billing-management";
+import SoftwareUpdatePanel from "@/components/software-update-panel";
+import SoftwareUpdateNotification from "@/components/software-update-notification";
 function formatPaymentDateTime(value: string) {
   const isSqliteUtc =
     /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value);
@@ -1005,6 +1007,133 @@ function Dashboard({
 }) {
   const isOwner = currentUser.role === "OWNER";
   const [activeModule, setActiveModule] = useState("Dashboard");
+
+  const [hasUnsavedBillingWork, setHasUnsavedBillingWork] =
+    useState(false);
+
+  const [activeBillingOperations, setActiveBillingOperations] =
+    useState(0);
+
+  const onBillingOperationChange = useCallback(
+    (active: boolean) => {
+      setActiveBillingOperations((count) =>
+        active ? count + 1 : Math.max(0, count - 1)
+      );
+    },
+    []
+  );
+
+  const billingSafetyBlocked =
+    activeModule !== "Dashboard" ||
+    hasUnsavedBillingWork ||
+    activeBillingOperations > 0;
+
+  useEffect(() => {
+    if (!isOwner) {
+      return;
+    }
+
+    const api = window.desktop?.updates;
+
+    if (!api) {
+      return;
+    }
+
+    void api.setBillingSafety(billingSafetyBlocked)
+      .catch((error: unknown) => {
+        console.error(
+          "Billing safety synchronization failed:",
+          error
+        );
+      });
+
+    return () => {
+      void api.setBillingSafety(true)
+        .catch(() => {});
+    };
+  }, [
+    isOwner,
+    billingSafetyBlocked,
+    currentUser.id,
+  ]);
+
+  const updateInstallationLock = useRef(false);
+
+  async function requestUpdateInstallation(
+    version: string
+  ): Promise<AppUpdateState> {
+    const api = window.desktop?.updates;
+
+    if (
+      !api ||
+      !isOwner ||
+      billingSafetyBlocked ||
+      updateInstallationLock.current
+    ) {
+      throw new Error(
+        "Complete all active work before installing updates."
+      );
+    }
+
+    updateInstallationLock.current = true;
+
+    try {
+      const confirmed = await api.setBillingSafety(false);
+
+      if (!confirmed) {
+        throw new Error("Billing safety confirmation failed.");
+      }
+
+      return await api.install(version);
+    } finally {
+      updateInstallationLock.current = false;
+    }
+  }
+
+  function confirmBillingExit(): boolean {
+    if (updateInstallationLock.current) {
+      window.alert("Software update installation is in progress.");
+      return false;
+    }
+
+    if (activeBillingOperations > 0) {
+      window.alert(
+        "A billing operation is in progress. " +
+        "Please wait until it is completed."
+      );
+      return false;
+    }
+
+    if (!hasUnsavedBillingWork) {
+      return true;
+    }
+
+    return window.confirm(
+      "A billing form or operation is still active. " +
+      "Leaving this screen may discard unsaved work. " +
+      "Do you want to continue?"
+    );
+  }
+
+  function requestModuleChange(nextModule: string): void {
+    if (nextModule === activeModule) {
+      return;
+    }
+
+    if (!confirmBillingExit()) {
+      return;
+    }
+
+    setActiveModule(nextModule);
+  }
+
+  function requestLogout(): void {
+    if (!confirmBillingExit()) {
+      return;
+    }
+
+    onLogout();
+  }
   const [mobileOpen, setMobileOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [dashboardSummary, setDashboardSummary] = useState<DashboardSummary | null>(null);
@@ -1382,7 +1511,7 @@ function Dashboard({
                   activeModule === item.label ? "active" : ""
                 }`}
                 onClick={() => {
-                  setActiveModule(item.label);
+                  requestModuleChange(item.label);
                   setMobileOpen(false);
                 }}
               >
@@ -1439,7 +1568,7 @@ function Dashboard({
 
             <button
               className="row-more"
-              onClick={onLogout}
+              onClick={requestLogout}
               title="Logout"
               aria-label="Logout"
             >
@@ -1470,6 +1599,12 @@ function Dashboard({
           </div>
 
           <div className="topbar-right">
+            {isOwner && (
+              <SoftwareUpdateNotification
+                key={currentUser.id}
+                onViewUpdate={() => requestModuleChange("Dashboard")}
+              />
+            )}
   <div className="system-indicator">
     <span className="online-dot" />
     Desktop Mode
@@ -1477,7 +1612,7 @@ function Dashboard({
 
   <button
     className="top-logout-button"
-    onClick={onLogout}
+    onClick={requestLogout}
     title="Logout"
   >
     <LogOut size={17} />
@@ -1497,9 +1632,9 @@ function Dashboard({
         ) : activeModule === "Products / Items" ? (
           <ProductsManagement isOwner={isOwner} />
         ) : activeModule === "Repair Billing" ? (
-          <RepairBillingManagement isOwner={isOwner} />
+          <RepairBillingManagement isOwner={isOwner} onBillingWorkChange={setHasUnsavedBillingWork} onBillingOperationChange={onBillingOperationChange} />
         ) : activeModule === "Customer Billing" ? (
-          <CustomerBillingManagement isOwner={isOwner} />
+          <CustomerBillingManagement isOwner={isOwner} onBillingWorkChange={setHasUnsavedBillingWork} onBillingOperationChange={onBillingOperationChange} />
         ) : activeModule === "Sales Analysis" && isOwner ? (
   <div className="dashboard-content">
     <div className="welcome-row">
@@ -1516,7 +1651,7 @@ function Dashboard({
 
     <button
       className="primary-button"
-      onClick={() => setActiveModule("Dashboard")}
+      onClick={() => requestModuleChange("Dashboard")}
       style={{ marginBottom: "20px" }}
     >
       <LayoutDashboard size={15} />
@@ -1789,7 +1924,7 @@ function Dashboard({
 
     <button
       className="primary-button"
-      onClick={() => setActiveModule("Dashboard")}
+      onClick={() => requestModuleChange("Dashboard")}
       style={{ marginBottom: "20px" }}
     >
       <LayoutDashboard size={15} />
@@ -1946,7 +2081,7 @@ function Dashboard({
     <div className="stats-grid employee-stats-grid">
       <button
         className="stat-card employee-action-card"
-        onClick={() => setActiveModule("Repair Billing")}
+        onClick={() => requestModuleChange("Repair Billing")}
         style={{ textAlign: "left", cursor: "pointer" }}
       >
         <div className="stat-top">
@@ -1961,7 +2096,7 @@ function Dashboard({
 
       <button
         className="stat-card employee-action-card"
-        onClick={() => setActiveModule("Customer Billing")}
+        onClick={() => requestModuleChange("Customer Billing")}
         style={{ textAlign: "left", cursor: "pointer" }}
       >
         <div className="stat-top">
@@ -1976,7 +2111,7 @@ function Dashboard({
 
       <button
         className="stat-card employee-action-card"
-        onClick={() => setActiveModule("Products / Items")}
+        onClick={() => requestModuleChange("Products / Items")}
         style={{ textAlign: "left", cursor: "pointer" }}
       >
         <div className="stat-top">
@@ -2000,6 +2135,12 @@ function Dashboard({
   </div>
 ) : activeModule === "Dashboard" ? (
   <div className="dashboard-content owner-dashboard">
+            {isOwner && (
+              <SoftwareUpdatePanel
+                canInstall={!billingSafetyBlocked}
+                onInstall={requestUpdateInstallation}
+              />
+            )}
             <div className="welcome-row">
               <div>
                 <p className="eyebrow">SHOP OVERVIEW</p>
@@ -2016,7 +2157,7 @@ function Dashboard({
             </div>
 
             <div className="stats-grid">
-              <button type="button" className="stat-card" onClick={() => setActiveModule("Daily Sales Report")} style={{ width: "100%", textAlign: "left", cursor: "pointer", font: "inherit", color: "inherit" }}>
+              <button type="button" className="stat-card" onClick={() => requestModuleChange("Daily Sales Report")} style={{ width: "100%", textAlign: "left", cursor: "pointer", font: "inherit", color: "inherit" }}>
                 <div className="stat-top">
                   Today's Sales
                   <div className="stat-icon blue">
@@ -2207,7 +2348,7 @@ function Dashboard({
 
                 <button
                   className="stock-link"
-                  onClick={() => setActiveModule("Products / Items")}
+                  onClick={() => requestModuleChange("Products / Items")}
                 >
                   View Products <ArrowUpRight size={13} />
                 </button>
@@ -2502,7 +2643,7 @@ function Dashboard({
 
                   <button
                     className="primary-button"
-                    onClick={() => setActiveModule("Repair Management")}
+                    onClick={() => requestModuleChange("Repair Management")}
                   >
                     <Plus size={15} />
                     New Repair
@@ -2587,7 +2728,7 @@ function Dashboard({
               <div className="table-footer">
                 <span>Showing {filteredRepairs.length} records</span>
                 <button
-                  onClick={() => setActiveModule("Repair Management")}
+                  onClick={() => requestModuleChange("Repair Management")}
                 >
                   View All Repairs <ChevronRight size={13} />
                 </button>
@@ -2617,7 +2758,7 @@ function Dashboard({
 
             <button
               className="primary-button"
-              onClick={() => setActiveModule("Dashboard")}
+              onClick={() => requestModuleChange("Dashboard")}
             >
               <LayoutDashboard size={15} />
               Back to Dashboard
